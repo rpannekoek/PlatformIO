@@ -132,14 +132,23 @@ int RESTClient::requestData(const String& urlSuffix)
 int RESTClient::awaitData(const String& urlSuffix)
 {
     Tracer tracer("RESTClient::awaitData");
+    
+    constexpr uint32_t pollIntervalMs = 10;
+    const uint32_t timeoutMs = static_cast<uint32_t>(_timeout) * 1000;
+    uint32_t waitedMs = 0;
 
-    while (true)
+    while (waitedMs < timeoutMs)
     {
         int result = requestData(urlSuffix);
         if (result != HTTP_REQUEST_PENDING) 
             return result;
-        delay(10);
+
+        delay(pollIntervalMs);
+        waitedMs += pollIntervalMs;
     }
+
+    setLastError("Timed out waiting for response");
+    return HTTP_REQUEST_TIMEOUT;
 }
 
 

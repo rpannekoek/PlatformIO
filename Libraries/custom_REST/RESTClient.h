@@ -17,6 +17,7 @@ constexpr int HTTP_OK = 200;
 constexpr int HTTP_OPEN_FAILED = -100;
 constexpr int HTTP_SEND_FAILED = -101;
 constexpr int RESPONSE_PARSING_FAILED = -102;
+constexpr int HTTP_REQUEST_TIMEOUT = -103;
 
 enum struct RequestMethod
 {

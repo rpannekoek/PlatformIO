@@ -108,6 +108,13 @@ bool SmartHomeClass::begin(float powerThreshold, uint32_t powerOffDelay, uint32_
     _currentFritzDeviceIndex = 0;
     _nextActionMillis = 0;
 
+    // HomeWizard devices are already added in useHomeWizard(), but they are not configured yet.
+    for (SmartDevice* devicePtr : devices)
+    {
+        devicePtr->powerThreshold = powerThreshold;
+        devicePtr->powerOffDelay = powerOffDelay;
+    }
+
     if (_fritzboxPtr != nullptr)
         setState(SmartHomeState::ConnectingFritzbox);
     else if (_smartThingsPtr != nullptr)
@@ -117,11 +124,6 @@ bool SmartHomeClass::begin(float powerThreshold, uint32_t powerOffDelay, uint32_
     else if (!devices.empty())
     {
         // Only HomeWizard devices are used, so we can go directly to Ready state
-        for (SmartDevice* devicePtr : devices)
-        {
-            devicePtr->powerThreshold = _powerThreshold;
-            devicePtr->powerOffDelay = _powerOffDelay;
-        }
         setState(SmartHomeState::Ready);
     }
     else
@@ -796,9 +798,7 @@ bool HomeWizardSmartPlug::update(time_t currentTime)
 {
     Tracer tracer("HomeWizardSmartPlug::update", id.c_str());
 
-    int httpResult = _client.requestData();
-    if (httpResult == HTTP_REQUEST_PENDING)
-        return false;
+    int httpResult = _client.awaitData();
     if (httpResult != HTTP_OK)
     {
         _logger.logEvent("HomeWizardSmartPlug '%s': %s", name.c_str(), _client.getLastError().c_str());
