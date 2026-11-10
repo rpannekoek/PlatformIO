@@ -8,7 +8,8 @@
 #include "SmartThings.h"
 #include "OnectaClient.h"
 
-constexpr uint32_t SH_RETRY_DELAY_MS = 5000;
+constexpr uint32_t SH_RETRY_DELAY_MS = 5 * 1000;
+constexpr uint32_t SH_RETRY_TIMEOUT_MS = 60 * 1000;
 
 enum struct SmartDeviceState
 {
@@ -196,11 +197,13 @@ class SmartHomeClass
         float _powerThreshold;
         uint32_t _powerOffDelay;
         uint32_t _pollInterval;
+        uint32_t _stateChangeMillis;
         uint32_t _nextActionMillis;
         int _currentDeviceIndex;
         int _currentFritzDeviceIndex;
 
         void setState(SmartHomeState newState);
+        bool scheduleRetry();
         bool discoverFritzSmartPlug(int index);
         bool discoverSmartThings();
         bool discoverOnectaDevices();

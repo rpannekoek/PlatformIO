@@ -35,7 +35,19 @@ const char* SmartHomeClass::getStateLabel()
 void SmartHomeClass::setState(SmartHomeState newState)
 {
     _state = newState;
+    _stateChangeMillis = millis();
     _logger.logEvent("SmartHome: %s", getStateLabel());
+}
+
+
+bool SmartHomeClass::scheduleRetry()
+{
+    _nextActionMillis = millis() + SH_RETRY_DELAY_MS;
+    if (_nextActionMillis < _stateChangeMillis + SH_RETRY_TIMEOUT_MS)
+        return true;
+    _nextActionMillis = 0;
+    _logger.logEvent("SmartHome: %s retry timeout", getStateLabel());
+    return false;
 }
 
 
@@ -44,7 +56,7 @@ bool SmartHomeClass::useFritzbox(const char* host, const char* user, const char*
     Tracer tracer("SmartHomeClass::useFritzbox", host);
 
     _fritzboxPtr = new TR064(49000, host, user, password, 2048);
-    _fritzboxPtr->debug_level = TR064::LoggingLevels::DEBUG_INFO;
+    _fritzboxPtr->debug_level = TR064::LoggingLevels::DEBUG_WARNING;
     return true;
 }
 
@@ -233,11 +245,8 @@ void SmartHomeClass::runStateMachine()
             _isAwaiting = false;
             if (_fritzboxPtr->state() == TR064_SERVICES_LOADED)
                 setState(SmartHomeState::DiscoveringFritzDevices);
-            else
-            {
-                _logger.logEvent("SmartHome: TR-064 connection failed");
-                _nextActionMillis = currentMillis + SH_RETRY_DELAY_MS;
-            }
+            else if (!scheduleRetry())
+                setState(SmartHomeState::Initialized);
             break;
 
         case SmartHomeState::DiscoveringFritzDevices:
@@ -256,22 +265,18 @@ void SmartHomeClass::runStateMachine()
             break;
 
         case SmartHomeState::DiscoveringSmartThings:
-            if (discoverSmartThings())
+            if (discoverSmartThings() || !scheduleRetry())
             {
                 if (_onectaPtr == nullptr)
                     setState(SmartHomeState::Ready);
                 else
                     setState(SmartHomeState::DiscoveringOnectaDevices);
             }
-            else
-                _nextActionMillis = currentMillis + SH_RETRY_DELAY_MS;    
             break;
 
         case SmartHomeState::DiscoveringOnectaDevices:
-            if (discoverOnectaDevices())
+            if (discoverOnectaDevices() || !scheduleRetry())
                 setState(SmartHomeState::Ready);
-            else
-                _nextActionMillis = currentMillis + SH_RETRY_DELAY_MS;    
             break;
 
         case SmartHomeState::Ready:
@@ -313,8 +318,7 @@ bool SmartHomeClass::discoverFritzSmartPlug(int index)
         _fritzboxPtr->errorCode(),
         _fritzboxPtr->errorDescription());
 
-    _nextActionMillis = millis() + SH_RETRY_DELAY_MS;
-    return false;
+    return !scheduleRetry();
 }
 
 
