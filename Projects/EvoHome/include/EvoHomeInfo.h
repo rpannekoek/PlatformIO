@@ -7,7 +7,6 @@
 constexpr size_t EVOHOME_MAX_ZONES = 8;
 constexpr size_t EVOHOME_LOG_SIZE = 200;
 constexpr time_t OVERRIDE_TIMEOUT = SECONDS_PER_HOUR;
-constexpr float ON_THRESHOLD = 17.5;
 
 struct ZoneData
 {
@@ -17,7 +16,7 @@ struct ZoneData
     float heatDemand = -1;
 
     float effectiveSetpoint() const { return (override >= 0) ? override : setpoint; }
-    bool isOn() const { return effectiveSetpoint() >= ON_THRESHOLD; }
+    bool isOn() const { return effectiveSetpoint() >= PersistentData.onThreshold; }
     float deviation() const { return temperature - effectiveSetpoint(); }
 
     bool equals(const ZoneData& other) const
@@ -144,7 +143,7 @@ struct ZoneInfo
 
     void newSetpoint(float setpoint, time_t time)
     {
-        if (setpoint >= ON_THRESHOLD)
+        if (setpoint >= PersistentData.onThreshold)
         {
             if (!current.isOn())
             {
@@ -155,7 +154,7 @@ struct ZoneInfo
             else
                 duration += time - lastSetpointUpdate;
         }
-        else if (current.setpoint >= ON_THRESHOLD)
+        else if (current.setpoint >= PersistentData.onThreshold)
             lastOff = time;
         lastSetpointUpdate = time;
 
@@ -166,7 +165,7 @@ struct ZoneInfo
 
     void newOverride(float setpoint, time_t time)
     {
-        if (setpoint >= ON_THRESHOLD)
+        if (setpoint >= PersistentData.onThreshold)
         {
             if (!current.isOn())
             {

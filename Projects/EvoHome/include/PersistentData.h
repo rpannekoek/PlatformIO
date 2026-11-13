@@ -6,6 +6,7 @@ struct Settings : public WiFiSettingsWithFTP
     bool ftpSyncPacketLog;
     int maxHeaderBitErrors;
     int maxManchesterBitErrors;
+    float onThreshold;
 
     Settings() : WiFiSettingsWithFTP("EvoHome")
     {
@@ -13,6 +14,7 @@ struct Settings : public WiFiSettingsWithFTP
         addBooleanField(ftpSyncPacketLog, "FTP sync Packet Log", false, 4);
         addIntegerField(maxHeaderBitErrors, "Max header bit errors", 0, 5, 0);
         addIntegerField(maxManchesterBitErrors, "Max manchester bit errors", 0, 10, 1);
+        addFloatField(onThreshold, "On threshold", 1, 15, 25, 17.5);
     }
 };
 
