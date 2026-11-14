@@ -45,6 +45,7 @@ This is a PlatformIO/Arduino project for an ESP32-based device with embedded sys
 - After making changes, build the project with PlatformIO Test environment.
 - Ensure there are no compiler errors.
 - Try to prevent compiler warnings.
+- The PlatformIO CLI may not be on `PATH`. It can be found at `C:\.pio\penv\Scripts\pio.exe`
 
 ## File Organization
 
