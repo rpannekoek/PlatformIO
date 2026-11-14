@@ -75,7 +75,9 @@ bool SmartThingsClient::request(const String& urlPath, const JsonDocument& filte
 
     if (httpCode < 0)
     {
-        _logger.logEvent("SmartThings: %s", httpClient.errorToString(httpCode).c_str());
+        String error = httpClient.errorToString(httpCode);
+        httpClient.end();
+        _logger.logEvent("SmartThings: %s", error.c_str());
         return false;
     }
 
@@ -87,6 +89,7 @@ bool SmartThingsClient::request(const String& urlPath, const JsonDocument& filte
 
     if (httpCode != HTTP_CODE_OK)
     {
+        httpClient.end();
         _logger.logEvent("SmartThings: HTTP %d", httpCode);
         return false;
     }

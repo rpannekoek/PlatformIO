@@ -84,15 +84,29 @@ td a:hover
 
 .button
 {
-    display: inline-block;
-    font-size: 2em;
+    display: inline-flex;
+    align-items: center;
+    font-size: 1em;
+    font-weight: bold;
+    line-height: 1.2;
     text-decoration: none;
     color: white;
-    background-color: green;
-    padding: 0.5em;
+    background-color: #2e7d32;
+    padding: 0.4em 0.75em;
     border: none;
-    border-radius: 0.5em;
+    border-radius: 0.3em;
     margin-top: 0.5em;
+}
+
+.button + .button
+{
+    margin-left: 0.5em;
+}
+
+.button:hover,
+.button:focus
+{
+    background-color: #256428;
 }
 
 .flex-container

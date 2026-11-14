@@ -1,6 +1,12 @@
 #include <Tracer.h>
 #include <TimeUtils.h>
+#include <ArduinoJson.h>
+#include <SPIFFS.h>
+#include <algorithm>
+#include <cmath>
 #include "SmartHome.h"
+
+constexpr char ENERGY_OFFSETS_FILE[] = "/energy-offsets.json";
 
 constexpr size_t NUM_SMARTTHINGS_CAPABILITIES = 4;
 
@@ -102,16 +108,202 @@ bool SmartHomeClass::useHomeWizard(const std::vector<HomeWizardDevice>& energySo
             continue;
         }
 
-        devices.push_back(smartPlugPtr);
+        addDevice(smartPlugPtr);
     }
 
     return success;
 }
 
 
+void SmartHomeClass::addDevice(SmartDevice* devicePtr)
+{
+    devicePtr->energyOffset = getEnergyOffset(devicePtr->uid);
+    devicePtr->energy = devicePtr->energyOffset;
+    devices.push_back(devicePtr);
+}
+
+
+float SmartHomeClass::getEnergyOffset(const String& uid) const
+{
+    std::map<String, float>::const_iterator offset = _energyOffsets.find(uid);
+    if (offset != _energyOffsets.end())
+        return offset->second;
+
+    return 0;
+}
+
+
+bool SmartHomeClass::loadEnergyOffsets()
+{
+    Tracer tracer("SmartHomeClass::loadEnergyOffsets");
+
+    if (!SPIFFS.exists(ENERGY_OFFSETS_FILE))
+        return true; // No offsets to load, but not an error.
+
+    File file = SPIFFS.open(ENERGY_OFFSETS_FILE, FILE_READ);
+    if (!file)
+    {
+        _logger.logEvent("SmartHome: Cannot open '%s'", ENERGY_OFFSETS_FILE);
+        return false;
+    }
+
+    TRACE(
+        "SmartHome: Loading energy offsets from '%s' (%d bytes)\n",
+        ENERGY_OFFSETS_FILE,
+        file.size());
+
+    JsonDocument document;
+    DeserializationError error = deserializeJson(document, file);
+    file.close();
+    if (error)
+    {
+        _logger.logEvent(
+            "SmartHome: Invalid JSON '%s': %s",
+            ENERGY_OFFSETS_FILE,
+            error.c_str());
+        return false;
+    }
+
+    JsonVariantConst jsonOffsetsValue = document["offsets"];
+    if (!jsonOffsetsValue.is<JsonObjectConst>())
+    {
+        _logger.logEvent("SmartHome: Invalid format in '%s'", ENERGY_OFFSETS_FILE);
+        return false;
+    }
+
+    JsonObjectConst jsonOffsets = jsonOffsetsValue.as<JsonObjectConst>();
+    for (JsonPairConst entry : jsonOffsets)
+    {
+        String uid = entry.key().c_str();
+        JsonVariantConst energyOffsetValue = entry.value();
+        float energyOffset = energyOffsetValue.as<float>();
+        TRACE("Energy offset '%s' = %0.2f Wh\n", uid.c_str(), energyOffset);
+
+        if (uid.isEmpty()
+            || (!energyOffsetValue.is<float>()
+                && !energyOffsetValue.is<int>()
+                && !energyOffsetValue.is<unsigned int>()))
+        {
+            _logger.logEvent("SmartHome: Invalid value in '%s'", ENERGY_OFFSETS_FILE);
+            return false;
+        }
+
+        if (!std::isfinite(energyOffset) || energyOffset < 0)
+        {
+            _logger.logEvent("SmartHome: Invalid value in '%s'", ENERGY_OFFSETS_FILE);
+            return false;
+        }
+
+        _energyOffsets[uid] = energyOffset;
+    }
+
+    return true;
+}
+
+
+bool SmartHomeClass::saveEnergyOffsets()
+{
+    Tracer tracer("SmartHomeClass::saveEnergyOffsets");
+
+    JsonDocument document;
+    JsonObject jsonOffsets = document["offsets"].to<JsonObject>();
+    for (const std::pair<const String, float>& offset : _energyOffsets)
+        jsonOffsets[offset.first] = offset.second;
+
+    if (document.overflowed())
+    {
+        _logger.logEvent("SmartHome: JSON memory exhausted");
+        return false;
+    }
+
+    File file = SPIFFS.open(ENERGY_OFFSETS_FILE, FILE_WRITE);
+    if (!file)
+    {
+        _logger.logEvent("SmartHome: Cannot open '%s' for writing", ENERGY_OFFSETS_FILE);
+        return false;
+    }
+
+    size_t writtenBytes = serializeJson(document, file);
+    file.flush();
+    size_t fileSize = file.size();
+    file.close();
+    if (writtenBytes == 0 || writtenBytes != fileSize)
+    {
+        removeEnergyOffsets();
+        _logger.logEvent("SmartHome: Incomplete write to '%s'", ENERGY_OFFSETS_FILE);
+        return false;
+    }
+
+    return true;
+}
+
+
+void SmartHomeClass::removeEnergyOffsets()
+{
+    Tracer tracer("SmartHomeClass::removeEnergyOffsets");
+
+    _energyOffsets.clear();
+    if (SPIFFS.exists(ENERGY_OFFSETS_FILE) && !SPIFFS.remove(ENERGY_OFFSETS_FILE))
+        _logger.logEvent("SmartHome: Cannot remove '%s'", ENERGY_OFFSETS_FILE);
+}
+
+
+bool SmartHomeClass::resetEnergy()
+{
+    Tracer tracer("SmartHomeClass::resetEnergy");
+
+    if (devices.empty())
+        return false;
+
+    if (_devicesMutex != nullptr)
+        xSemaphoreTake(_devicesMutex, portMAX_DELAY);
+
+    _energyOffsets.clear();
+    for (SmartDevice* devicePtr : devices)
+    {
+        _energyOffsets[devicePtr->uid] = devicePtr->energy;
+        devicePtr->energyOffset = devicePtr->energy;
+    }
+
+    bool success = saveEnergyOffsets();
+
+    if (_devicesMutex != nullptr)
+        xSemaphoreGive(_devicesMutex);
+
+    return success;
+}
+
+
+bool SmartHomeClass::sortDevicesByEnergy()
+{
+    if (_state != SmartHomeState::Ready  || _devicesMutex == nullptr)
+        return false;
+
+    xSemaphoreTake(_devicesMutex, portMAX_DELAY);
+
+    std::stable_sort(
+        devices.begin(),
+        devices.end(),
+        [](const SmartDevice* firstDevicePtr, const SmartDevice* secondDevicePtr)
+        {
+            return firstDevicePtr->getNetEnergy() > secondDevicePtr->getNetEnergy();
+        });
+    _currentDeviceIndex = 0;
+
+    xSemaphoreGive(_devicesMutex);
+    return true;
+}
+
+
 bool SmartHomeClass::begin(float powerThreshold, uint32_t powerOffDelay, uint32_t pollInterval)
 {
     Tracer tracer("SmartHomeClass::begin");
+
+    if (_devicesMutex == nullptr)
+    {
+        _logger.logEvent("SmartHome: Unable to create device mutex");
+        return false;
+    }
 
     _powerThreshold = powerThreshold;
     _powerOffDelay = powerOffDelay;
@@ -120,9 +312,17 @@ bool SmartHomeClass::begin(float powerThreshold, uint32_t powerOffDelay, uint32_
     _currentFritzDeviceIndex = 0;
     _nextActionMillis = 0;
 
+    _energyOffsets.clear();
+    if (SPIFFS.totalBytes() == 0)
+        _logger.logEvent("SmartHome: SPIFFS is unavailable");
+    else if (!loadEnergyOffsets())
+        removeEnergyOffsets();
+
     // HomeWizard devices are already added in useHomeWizard(), but they are not configured yet.
     for (SmartDevice* devicePtr : devices)
     {
+        devicePtr->energyOffset = getEnergyOffset(devicePtr->uid);
+        devicePtr->energy = devicePtr->energyOffset;
         devicePtr->powerThreshold = powerThreshold;
         devicePtr->powerOffDelay = powerOffDelay;
     }
@@ -188,10 +388,21 @@ void SmartHomeClass::writeHtml(HtmlWriter& html)
     html.writeSectionStart("Devices");
     html.writeTableStart();
     SmartDevice::writeHeader(html);
+    if (_devicesMutex != nullptr)
+        xSemaphoreTake(_devicesMutex, portMAX_DELAY);
     int i = 0;
     for (SmartDevice* smartDevicePtr : devices)
         smartDevicePtr->writeRow(html, i++ ==_currentDeviceIndex);
     html.writeTableEnd();
+
+    if (_state == SmartHomeState::Ready && !devices.empty())
+    {
+        html.writeActionLink(sortDevicesByEnergyAction);
+        html.writeActionLink(resetEnergyAction);
+    }
+    if (_devicesMutex != nullptr)
+        xSemaphoreGive(_devicesMutex);
+
     html.writeSectionEnd();
 
     html.writeSectionStart("Energy log");
@@ -305,7 +516,7 @@ bool SmartHomeClass::discoverFritzSmartPlug(int index)
     {
         fritzSmartPlugPtr->powerThreshold = _powerThreshold;
         fritzSmartPlugPtr->powerOffDelay = _powerOffDelay; 
-        devices.push_back(fritzSmartPlugPtr);
+        addDevice(fritzSmartPlugPtr);
         ++_currentFritzDeviceIndex;
         return false;
     }
@@ -376,13 +587,17 @@ bool SmartHomeClass::discoverSmartThings()
 
             if ((capabilityFlags & 7) == 7 || (capabilityFlags & 9) == 9)
             {
-                SmartThingsDevice* smartThingsDevicePtr = new SmartThingsDevice(deviceId, label, _smartThingsPtr, _logger);
+                SmartThingsDevice* smartThingsDevicePtr = new SmartThingsDevice(
+                    deviceId,
+                    label,
+                    _smartThingsPtr,
+                    _logger);
                 if (capabilityFlags & 2) // powerMeter
                     smartThingsDevicePtr->powerThreshold = _powerThreshold;
                 else
                     smartThingsDevicePtr->powerThreshold = 0;
                 smartThingsDevicePtr->powerOffDelay = _powerOffDelay; 
-                devices.push_back(smartThingsDevicePtr);
+                addDevice(smartThingsDevicePtr);
             }
         }
     }
@@ -406,7 +621,7 @@ bool SmartHomeClass::discoverOnectaDevices()
     for (String deviceId : _onectaPtr->deviceIds)
     {
         OnectaDevice* onectaDevicePtr = new OnectaDevice(deviceId, _onectaPtr, _logger);
-        devices.push_back(onectaDevicePtr);
+        addDevice(onectaDevicePtr);
     }
 
     return true;
@@ -414,6 +629,13 @@ bool SmartHomeClass::discoverOnectaDevices()
 
 bool SmartHomeClass::updateDevice()
 {
+    if (_devicesMutex == nullptr)
+    {
+        _logger.logEvent("SmartHome: Cannot update devices before initialization");
+        return false;
+    }
+    xSemaphoreTake(_devicesMutex, portMAX_DELAY);
+
     time_t currentTime = time(nullptr);
 
     TRACE("Updating device #%d...\n", _currentDeviceIndex);
@@ -428,7 +650,20 @@ bool SmartHomeClass::updateDevice()
     if (++_currentDeviceIndex >= devices.size())
         _currentDeviceIndex = 0;
 
-    if (!success) return false;
+    if (!success)
+    {
+        xSemaphoreGive(_devicesMutex);
+        return false;
+    }
+
+    if (smartDevicePtr->energy < smartDevicePtr->energyOffset)
+    {
+        smartDevicePtr->energyOffset = smartDevicePtr->energy;
+        smartDevicePtr->energyLogEntry.reset(currentTime, smartDevicePtr->energy);
+
+        _energyOffsets[smartDevicePtr->uid] = smartDevicePtr->energyOffset;
+        saveEnergyOffsets();
+    }
 
     if (deviceStateBefore == SmartDeviceState::On && smartDevicePtr->state == SmartDeviceState::Off)
     {
@@ -439,6 +674,7 @@ bool SmartHomeClass::updateDevice()
             logEntriesToSync = std::min(logEntriesToSync + 1, energyLog.size());
         }
     }
+    xSemaphoreGive(_devicesMutex);
     return true;
 }
 
@@ -547,7 +783,7 @@ void SmartDevice::writeRow(HtmlWriter& html, bool isCurrent)
     html.writeCell(getStateLabel());
     html.writeCell(getSwitchStateLabel());
     html.writeCell(power, F("%0.2f"));
-    html.writeCell(energy / 1000, F("%0.3f"));
+    html.writeCell(getNetEnergy() / 1000, F("%0.3f"));
     html.writeCell(info);
     html.writeCell(formatTime("%a %H:%M", energyLogEntry.start));
     html.writeCell(formatTimeSpan(energyLogEntry.getDuration()));

@@ -1471,6 +1471,16 @@ void handleHttpSmartHomeRequest()
     ChunkedResponse response(HttpResponse, WebServer, ContentTypeHtml);
 
     Html.writeHeader("Smart Home", Nav);
+    if (WiFiSM.shouldPerform(SmartHome.sortDevicesByEnergyAction))
+    {
+        if (!SmartHome.sortDevicesByEnergy())
+            Html.writeParagraph("Unable to sort devices.");
+    }
+    if (WiFiSM.shouldPerform(SmartHome.resetEnergyAction))
+    {
+        if (!SmartHome.resetEnergy())
+            Html.writeParagraph("Unable to reset energy.");
+    }
     SmartHome.writeHtml(Html);
 }
 
