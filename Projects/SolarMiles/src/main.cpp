@@ -507,11 +507,19 @@ void onTimeServerSynced()
                 );
 
         String p1MonitorHost = PersistentData.p1MonitorHost;
-        if (HomeWizard.begin())
+        if (HomeWizard.discover())
         {
             std::vector<HomeWizardDevice> energySockets = HomeWizard.getDevices("HWE-SKT");
             if (!energySockets.empty())
+            {
+                for (HomeWizardDevice& energySocket : energySockets)
+                {
+                    int index = PersistentData.getRegisteredEnergySocket(energySocket.serial);
+                    if (index >= 0)
+                        energySocket.name = PersistentData.registeredEnergySockets[index].name;
+                }
                 SmartHome.useHomeWizard(energySockets);
+            }
 
             std::vector<HomeWizardDevice> p1Devices = HomeWizard.getDevices("HWE-P1");
             if (!p1Devices.empty())
@@ -1130,7 +1138,7 @@ void handleHttpInvertersFormRequest()
     const int numDataColumns = 9;
     for (int i = 0; i < PersistentData.registeredInvertersCount; i++)
     {
-        RegisteredInverter& registeredInverter = PersistentData.registeredInverters[i];
+        RegisteredDevice& registeredInverter = PersistentData.registeredInverters[i];
         const char* inverterSerial = formatSerial(registeredInverter.serial);
         auto inverterPtr = Hoymiles.getInverterBySerial(registeredInverter.serial);
 
@@ -1140,7 +1148,7 @@ void handleHttpInvertersFormRequest()
             F("<td><input type='text' name='name_%s' value='%s' maxlength='%d'></td>"), 
             inverterSerial,
             registeredInverter.name,
-            MAX_INVERTER_NAME_LENGTH - 1);
+            MAX_DEVICE_NAME_LENGTH - 1);
 
         HttpResponse.printf(
             F("<td><input type='number' name='phase_%d' value='%d' min='1' max='3'></td>"), 
@@ -1182,7 +1190,7 @@ void handleHttpInvertersFormRequest()
             SERIAL_LENGTH, SERIAL_LENGTH, SERIAL_LENGTH);
         HttpResponse.printf(
             F("<td><input type='text' name='new_name' maxlength='%d' placeholder='Enter name'></td>"), 
-            MAX_INVERTER_NAME_LENGTH - 1);
+            MAX_DEVICE_NAME_LENGTH - 1);
         HttpResponse.print(F("<td><input type='number' name='new_phase' value='1' min='1' max='3'></td>"));
                 
         for (int c = 0; c < numDataColumns; c++)
@@ -1219,7 +1227,7 @@ void handleHttpInvertersFormPost()
                 else
                 {
                     // Rename registered inverter
-                    strncpy(PersistentData.registeredInverters[n].name, name.c_str(), MAX_INVERTER_NAME_LENGTH);
+                    strncpy(PersistentData.registeredInverters[n].name, name.c_str(), MAX_DEVICE_NAME_LENGTH);
                 }
             }
             else
@@ -1245,7 +1253,7 @@ void handleHttpInvertersFormPost()
         {
             PersistentData.registeredInvertersCount++;
             PersistentData.registeredInverters[i].serial = newSerial;
-            strncpy(PersistentData.registeredInverters[i].name, newName.c_str(), MAX_INVERTER_NAME_LENGTH);
+            strncpy(PersistentData.registeredInverters[i].name, newName.c_str(), MAX_DEVICE_NAME_LENGTH);
         }
         PersistentData.inverterPhase[i] = newPhase;
     }
@@ -1253,6 +1261,146 @@ void handleHttpInvertersFormPost()
     PersistentData.writeToEEPROM();
  
     handleHttpInvertersFormRequest();
+}
+
+void handleHttpHomeWizardFormRequest()
+{
+    Tracer tracer("handleHttpHomeWizardFormRequest");
+    ChunkedResponse response(HttpResponse, WebServer, ContentTypeHtml);
+
+    Html.writeHeader("HomeWizard Energy Sockets", Nav);
+    bool discoverySucceeded = HomeWizard.discover();
+     if (!discoverySucceeded)
+    {
+        Html.writeParagraph("Discovery failed: %s", HomeWizard.getLastError().c_str());
+        Html.writeFooter();
+        return;
+    }
+   std::vector<HomeWizardDevice> energySockets = HomeWizard.getDevices("HWE-SKT");
+
+    Html.writeFormStart("/homewizard");
+    Html.writeTableStart();
+    Html.writeRowStart();
+    Html.writeHeaderCell("Serial#");
+    Html.writeHeaderCell("Host");
+    Html.writeHeaderCell("Display name");
+    Html.writeHeaderCell("Remove");
+    Html.writeRowEnd();
+
+    for (size_t i = 0; i < PersistentData.registeredEnergySocketsCount; i++)
+    {
+        RegisteredDevice& registeredDevice = PersistentData.registeredEnergySockets[i];
+        const char* serial = formatSerial(registeredDevice.serial);
+        const HomeWizardDevice* discoveredDevice = nullptr;
+        for (const HomeWizardDevice& device : energySockets)
+        {
+            if (device.serial == registeredDevice.serial)
+            {
+                discoveredDevice = &device;
+                break;
+            }
+        }
+
+        Html.writeRowStart();
+        Html.writeCell(serial);
+        Html.writeCell(discoveredDevice == nullptr ? "[Offline]" : discoveredDevice->host.c_str());
+        HttpResponse.printf(
+            F("<td><input type='text' name='name_%s' value='%s' maxlength='%d'></td>"),
+            serial,
+            registeredDevice.name,
+            MAX_DEVICE_NAME_LENGTH - 1);
+        HttpResponse.printf(
+            F("<td><input type='checkbox' name='remove_%s' value='1' %s></td>"),
+            serial,
+            discoveredDevice == nullptr ? "" : "disabled");
+        Html.writeRowEnd();
+    }
+
+    for (const HomeWizardDevice& energySocket : energySockets)
+    {
+        if (PersistentData.getRegisteredEnergySocket(energySocket.serial) >= 0)
+            continue;
+
+        Html.writeRowStart();
+        Html.writeCell(formatSerial(energySocket.serial));
+        Html.writeCell(energySocket.host.c_str());
+        HttpResponse.printf(
+            F("<td><input type='text' name='name_%s' value='' maxlength='%d'></td>"),
+            formatSerial(energySocket.serial),
+            MAX_DEVICE_NAME_LENGTH - 1);
+        Html.writeCell("");
+        Html.writeRowEnd();
+    }
+
+    Html.writeTableEnd();
+    Html.writeParagraph("Select Remove to delete a saved entry for an offline socket.");
+    Html.writeSubmitButton("Save");
+    Html.writeFormEnd();
+    Html.writeFooter();
+}
+
+void handleHttpHomeWizardFormPost()
+{
+    Tracer tracer("handleHttpHomeWizardFormPost");
+
+    std::vector<HomeWizardDevice> energySockets = HomeWizard.getDevices("HWE-SKT");
+
+    for (int i = 0; i < WebServer.args(); i++)
+    {
+        String argName = WebServer.argName(i);
+        if (!argName.startsWith("remove_"))
+            continue;
+
+        uint64_t serial = parseSerial(argName.substring(7).c_str());
+        int index = PersistentData.getRegisteredEnergySocket(serial);
+        if (serial == 0 || index < 0)
+            continue;
+
+        PersistentData.removeRegisteredEnergySocket(index);
+    }
+
+    for (int i = 0; i < WebServer.args(); i++)
+    {
+        String argName = WebServer.argName(i);
+        if (!argName.startsWith("name_"))
+            continue;
+
+        uint64_t serial = parseSerial(argName.substring(5).c_str());
+        if (serial == 0)
+            continue;
+
+        String removeArgName = "remove_" + argName.substring(5);
+        if (WebServer.hasArg(removeArgName))
+            continue;
+
+        String name = WebServer.arg(i);
+        name.trim();
+        int index = PersistentData.getRegisteredEnergySocket(serial);
+
+        if (name.isEmpty())
+            continue;
+        else if (index >= 0)
+        {
+            strncpy(
+                PersistentData.registeredEnergySockets[index].name,
+                name.c_str(),
+                MAX_DEVICE_NAME_LENGTH);
+            PersistentData.registeredEnergySockets[index].name[MAX_DEVICE_NAME_LENGTH - 1] = 0;
+        }
+        else if (PersistentData.registeredEnergySocketsCount < MAX_REGISTERED_ENERGY_SOCKETS)
+        {
+            RegisteredDevice& newDevice =
+                PersistentData.registeredEnergySockets[PersistentData.registeredEnergySocketsCount++];
+            newDevice.serial = serial;
+            strncpy(newDevice.name, name.c_str(), MAX_DEVICE_NAME_LENGTH);
+            newDevice.name[MAX_DEVICE_NAME_LENGTH - 1] = 0;
+        }
+        else
+            WiFiSM.logEvent("HomeWizard device name registry is full");
+    }
+
+    PersistentData.writeToEEPROM();
+    handleHttpHomeWizardFormRequest();
 }
 
 
@@ -1477,6 +1625,14 @@ void setup()
             .urlPath =PSTR("inverters"),
             .handler = handleHttpInvertersFormRequest,
             .postHandler = handleHttpInvertersFormPost
+        },
+        MenuItem
+        {
+            .icon = Files[SettingsIcon],
+            .label = PSTR("HomeWizard"),
+            .urlPath = PSTR("homewizard"),
+            .handler = handleHttpHomeWizardFormRequest,
+            .postHandler = handleHttpHomeWizardFormPost
         },
         MenuItem
         {

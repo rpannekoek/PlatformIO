@@ -9,12 +9,13 @@ struct HomeWizardDevice
     String host;
     String name;
     String type;
+    uint64_t serial;
 };
 
 class HomeWizardDiscovery
 {
     public:
-        bool begin(uint8_t apiVersion = 1);
+        bool discover(uint8_t apiVersion = 1);
         std::vector<HomeWizardDevice> getDevices(const String& type = "") const;
         String getLastError() const { return _lastError; }
 

@@ -802,7 +802,15 @@ bool HomeWizardSmartPlug::update(time_t currentTime)
 {
     Tracer tracer("HomeWizardSmartPlug::update", id.c_str());
 
-    int httpResult = _client.awaitData();
+    int httpResult = _client.awaitMeasurements();
+    if (httpResult != HTTP_OK)
+    {
+        _logger.logEvent("HomeWizardSmartPlug '%s': %s", name.c_str(), _client.getLastError().c_str());
+        return false;
+    }
+
+    info = String(_client.getResponseTimeMs()) + " ms";
+    httpResult = _client.awaitState();
     if (httpResult != HTTP_OK)
     {
         _logger.logEvent("HomeWizardSmartPlug '%s': %s", name.c_str(), _client.getLastError().c_str());
@@ -811,5 +819,7 @@ bool HomeWizardSmartPlug::update(time_t currentTime)
 
     power = _client.activePowerW;
     energy = _client.totalPowerImportKwh * 1000;
+    switchState = _client.powerOn ? SmartDeviceState::On : SmartDeviceState::Off;
+
     return SmartDevice::update(currentTime);
 }

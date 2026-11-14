@@ -2,15 +2,15 @@
 #include "Constants.h"
 #include "SerialUtils.h"
 
-struct RegisteredInverter
+struct RegisteredDevice
 {
     uint64_t serial;
-    char name[MAX_INVERTER_NAME_LENGTH];
+    char name[MAX_DEVICE_NAME_LENGTH];
 
-    void copy(const RegisteredInverter& other)
+    void copy(const RegisteredDevice& other)
     {
         serial = other.serial;
-        strncpy(name, other.name, MAX_INVERTER_NAME_LENGTH);
+        strncpy(name, other.name, MAX_DEVICE_NAME_LENGTH);
     }
 };
 
@@ -20,20 +20,23 @@ struct Settings : public WiFiSettingsWithFTP
     int dtuTxLevel;
     int ftpSyncEntries;
     size_t registeredInvertersCount;
-    RegisteredInverter registeredInverters[MAX_REGISTERED_INVERTERS];
+    RegisteredDevice registeredInverters[MAX_REGISTERED_INVERTERS];
     bool enableFritzSmartHome;
     char smartThingsPAT[48];
     int powerThreshold;
     int idleDelay;
-    char p1MonitorHost[32];
+    char p1MonitorHost[32]; // Not needed anymore (can be discovered)
     uint8_t inverterPhase[MAX_REGISTERED_INVERTERS];
     char onectaClientID[32];
     char onectaClientSecret[96];
     char onectaRefreshToken[256];
+    size_t registeredEnergySocketsCount;
+    RegisteredDevice registeredEnergySockets[MAX_REGISTERED_ENERGY_SOCKETS];
 
     Settings() : WiFiSettingsWithFTP(
         PSTR("SolarMiles"),
-        sizeof(registeredInvertersCount) + sizeof(registeredInverters) + sizeof(inverterPhase))
+        sizeof(registeredInvertersCount) + sizeof(registeredInverters) + sizeof(inverterPhase) +
+        sizeof(registeredEnergySocketsCount) + sizeof(registeredEnergySockets))
     {
         addStringField(dtuSerial, sizeof(dtuSerial), "DTU serial#", DEFAULT_DTU_SERIAL);
         addIntegerField(dtuTxLevel, "DTU Tx Level", RF24_PA_MIN, RF24_PA_MAX, RF24_PA_MAX);
@@ -52,13 +55,17 @@ struct Settings : public WiFiSettingsWithFTP
     {
         WiFiSettingsWithFTP::initialize();
         registeredInvertersCount = 0;
+        registeredEnergySocketsCount = 0;
         memset(inverterPhase, 0, sizeof(inverterPhase));
     }
 
     void validate() override
     {
         WiFiSettingsWithFTP::validate();
-        registeredInvertersCount = std::min(registeredInvertersCount, MAX_REGISTERED_INVERTERS);
+        if (registeredInvertersCount > MAX_REGISTERED_INVERTERS)
+            registeredInvertersCount = 0;
+        if (registeredEnergySocketsCount > MAX_REGISTERED_ENERGY_SOCKETS)
+            registeredEnergySocketsCount = 0;
         if (parseSerial(dtuSerial) == 0)
             strcpy(dtuSerial, DEFAULT_DTU_SERIAL);
     }
@@ -69,6 +76,26 @@ struct Settings : public WiFiSettingsWithFTP
             if (registeredInverters[i].serial == serial)
                 return i;
         return -1;
+    }
+
+    int getRegisteredEnergySocket(uint64_t serial)
+    {
+        for (int i = 0; i < registeredEnergySocketsCount; i++)
+            if (registeredEnergySockets[i].serial == serial)
+                return i;
+        return -1;
+    }
+
+    void removeRegisteredEnergySocket(int index)
+    {
+        if (index < 0 || index >= registeredEnergySocketsCount)
+            return;
+
+        if (index < --registeredEnergySocketsCount)
+        {
+            for (int i = index; i < registeredEnergySocketsCount; i++)
+                registeredEnergySockets[i].copy(registeredEnergySockets[i + 1]);
+        }
     }
 };
 

@@ -16,13 +16,19 @@ class HomeWizardEnergySocketClient : public RESTClient
         float activeApparentPowerVa = 0;
         float activePowerFactor = 0;
         float activeFrequencyHz = 0;
+        bool powerOn = false;
         
         HomeWizardEnergySocketClient(uint16_t timeout = 5) : RESTClient(timeout) {}
 
         bool begin(const char* host);
+        int awaitMeasurements();
+        int awaitState();
 
     protected:
         bool parseResponse(const JsonDocument& response) override;
+
+    private:
+        bool _isStateResponse = false;
 };
 
 #endif

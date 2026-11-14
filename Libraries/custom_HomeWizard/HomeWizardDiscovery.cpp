@@ -1,10 +1,11 @@
 #include "HomeWizardDiscovery.h"
 #include <ESPmDNS.h>
 #include <Tracer.h>
+#include <SerialUtils.h>
 
-bool HomeWizardDiscovery::begin(uint8_t apiVersion)
+bool HomeWizardDiscovery::discover(uint8_t apiVersion)
 {
-    Tracer tracer("HomeWizardDiscovery::begin");
+    Tracer tracer("HomeWizardDiscovery::discover");
 
     _devices.clear();
     _lastError = "";
@@ -22,6 +23,7 @@ bool HomeWizardDiscovery::begin(uint8_t apiVersion)
         HomeWizardDevice device;
         device.type = MDNS.txt(i, "product_type");
         device.name = MDNS.txt(i, "product_name");
+        device.serial = parseSerial(MDNS.txt(i, "serial").c_str());
 
         device.host = MDNS.hostname(i);
         if (!device.host.isEmpty())
@@ -37,9 +39,10 @@ bool HomeWizardDiscovery::begin(uint8_t apiVersion)
         }
 
         TRACE(
-            "Found '%s' device: '%s' @ %s\n",
+            "Found '%s' device: '%s' (%s) @ %s\n",
             device.type.c_str(),
             device.name.c_str(),
+            formatSerial(device.serial),
             device.host.c_str());
 
         if (!device.host.isEmpty())

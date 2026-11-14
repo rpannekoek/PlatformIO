@@ -4,13 +4,35 @@ bool HomeWizardEnergySocketClient::begin(const char* host)
 {
     String url = "http://";
     url += host;
-    url += "/api/v1/data";
+    url += "/api/v1/";
 
     return RESTClient::begin(url);
 }
 
+int HomeWizardEnergySocketClient::awaitMeasurements()
+{
+    _isStateResponse = false;
+    return RESTClient::awaitData("data");
+}
+
+int HomeWizardEnergySocketClient::awaitState()
+{
+    _isStateResponse = true;
+    return RESTClient::awaitData("state");
+}
+
 bool HomeWizardEnergySocketClient::parseResponse(const JsonDocument& response)
 {
+    if (_isStateResponse)
+    {
+        JsonVariantConst state = response["power_on"];
+        if (!state.is<bool>())
+            return false;
+
+        powerOn = state.as<bool>();
+        return true;
+    }
+
     wifiStrength = response["wifi_strength"].as<float>();
     totalPowerImportKwh = response["total_power_import_kwh"].as<float>();
     totalPowerExportKwh = response["total_power_export_kwh"].as<float>();

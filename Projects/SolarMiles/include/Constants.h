@@ -17,7 +17,8 @@ constexpr uint16_t P1_LOG_PAGE_SIZE = 25;
 
 constexpr size_t MAX_REGISTERED_INVERTERS = 4;
 constexpr size_t MAX_DC_CHANNELS_PER_INVERTER = 4;
-constexpr size_t MAX_INVERTER_NAME_LENGTH = 16;
+constexpr size_t MAX_REGISTERED_ENERGY_SOCKETS = 7;
+constexpr size_t MAX_DEVICE_NAME_LENGTH = 16;
 
 constexpr uint32_t INV_POLL_INTERVAL_ACTIVE = 6;
 constexpr uint32_t INV_POLL_INTERVAL_INACTIVE = 6 * SECONDS_PER_MINUTE;
