@@ -109,6 +109,59 @@ td a:hover
     background-color: #256428;
 }
 
+.toggle-switch
+{
+    position: relative;
+    display: inline-flex;
+    box-sizing: content-box;
+    width: 2.6em;
+    height: 1.4em;
+    border: 2px solid #5f6368;
+    border-radius: 1em;
+    vertical-align: middle;
+    white-space: nowrap;
+}
+
+.toggle-switch::before
+{
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 0.15em;
+    width: 1em;
+    height: 1em;
+    border-radius: 50%;
+    background-color: white;
+    transform: translateY(-50%);
+    transition: transform 0.2s ease;
+}
+
+.toggle-switch-On
+{
+    background-color: #2e7d32;
+    border-color: #2e7d32;
+}
+
+.toggle-switch-On::before
+{
+    transform: translate(1.15em, -50%);
+}
+
+.toggle-switch-Off
+{
+    background-color: #5f6368;
+}
+
+.toggle-switch-Unknown
+{
+    background-color: transparent;
+}
+
+.toggle-switch-Unknown::before
+{
+    display: none;
+}
+
 .flex-container
 {
     display: flex;

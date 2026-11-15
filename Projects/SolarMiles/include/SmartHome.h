@@ -80,6 +80,9 @@ class SmartDevice
         void writeRow(HtmlWriter& html, bool isCurrent);
         static void writeHeader(HtmlWriter& html);
 
+    private:
+        static void writeToggleSwitch(HtmlWriter& html, const char* stateLabel);
+
     protected:
         ILogger& _logger;
 

@@ -730,6 +730,16 @@ const char* SmartDevice::getSwitchStateLabel()
 }
 
 
+void SmartDevice::writeToggleSwitch(HtmlWriter& html, const char* stateLabel)
+{
+    html.writeCell(
+        "<span class=\"toggle-switch toggle-switch-%s\" title=\"%s\" aria-label=\"%s\" role=\"img\"></span>",
+        stateLabel,
+        stateLabel,
+        stateLabel);
+}
+
+
 bool SmartDevice::update(time_t currentTime)
 {
     if (state == SmartDeviceState::Unknown)
@@ -780,8 +790,8 @@ void SmartDevice::writeRow(HtmlWriter& html, bool isCurrent)
 
     html.writeRowStart();
     html.writeCell(label);
-    html.writeCell(getStateLabel());
-    html.writeCell(getSwitchStateLabel());
+    writeToggleSwitch(html, getStateLabel());
+    writeToggleSwitch(html, getSwitchStateLabel());
     html.writeCell(power, F("%0.2f"));
     html.writeCell(getNetEnergy() / 1000, F("%0.3f"));
     html.writeCell(info);
