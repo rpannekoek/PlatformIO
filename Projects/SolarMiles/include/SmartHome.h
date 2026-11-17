@@ -67,6 +67,8 @@ class SmartDevice
         float power = 0; // W
         float energy = 0; // Wh
         float energyOffset = 0; // Wh
+        time_t lastUpdated = 0;
+        bool lastUpdateFailed = false;
         float powerThreshold = 0;
         uint32_t powerOffDelay = 0;
         SmartDeviceEnergyLogEntry energyLogEntry; 
@@ -77,7 +79,7 @@ class SmartDevice
         float getNetEnergy() const { return energy - energyOffset; }
         virtual bool update(time_t currentTime);
 
-        void writeRow(HtmlWriter& html, bool isCurrent);
+        void writeRow(HtmlWriter& html);
         static void writeHeader(HtmlWriter& html);
 
     private:
@@ -185,11 +187,10 @@ class SmartHomeClass
         std::vector<SmartDevice*> devices;
         StaticLog<SmartDeviceEnergyLogEntry> energyLog;
         Action resetEnergyAction = Action { .name = "resetEnergy", .label = "Reset energy" };
-        Action sortDevicesByEnergyAction = Action { .name = "sortDevicesByEnergy", .label = "Sort by energy" };
         int logEntriesToSync = 0;
 
         SmartHomeClass(ILogger& logger, uint16_t energyLogSize)
-            : energyLog(energyLogSize), _logger(logger), _devicesMutex(xSemaphoreCreateMutex())
+            : energyLog(energyLogSize), _logger(logger)
         {}
 
         SmartHomeState getState() { return _state; }
@@ -205,14 +206,12 @@ class SmartHomeClass
         bool useOnecta(const char* clientId, const char* clientSecret, char* refreshToken, std::function<void(void)> onTokenRefresh);
         bool useHomeWizard(const std::vector<HomeWizardDevice>& devices);
         bool resetEnergy();
-        bool sortDevicesByEnergy();
         void writeHtml(HtmlWriter& html);
         void writeEnergyLogCsv(Print& output, bool onlyEntriesToSync = true);
 
     private:
         ILogger& _logger;
         TaskHandle_t _taskHandle = nullptr;
-        SemaphoreHandle_t _devicesMutex = nullptr;
         volatile SmartHomeState _state = SmartHomeState::Uninitialized;
         TR064* _fritzboxPtr = nullptr;
         SmartThingsClient* _smartThingsPtr = nullptr;

@@ -8,6 +8,7 @@
 #include <Navigation.h>
 #include <HomeWizardDiscovery.h>
 #include <algorithm>
+#include <cstdlib>
 #include "Constants.h"
 #include "PersistentData.h"
 #include "EnergyLog.h"
@@ -137,7 +138,13 @@ void handleSerialRequest()
     cmd.trim();
     Serial.println(cmd);
 
-    if (cmd.startsWith("testF"))
+    if (cmd.startsWith("panic"))
+    {
+        Serial.println("Triggering test panic");
+        Serial.flush();
+        std::abort();
+    }
+    else if (cmd.startsWith("testF"))
     {
         for (int i = 0; i < POWER_LOG_SIZE; i++)
         {
@@ -1471,11 +1478,6 @@ void handleHttpSmartHomeRequest()
     ChunkedResponse response(HttpResponse, WebServer, ContentTypeHtml);
 
     Html.writeHeader("Smart Home", Nav);
-    if (WiFiSM.shouldPerform(SmartHome.sortDevicesByEnergyAction))
-    {
-        if (!SmartHome.sortDevicesByEnergy())
-            Html.writeParagraph("Unable to sort devices.");
-    }
     if (WiFiSM.shouldPerform(SmartHome.resetEnergyAction))
     {
         if (!SmartHome.resetEnergy())

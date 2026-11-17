@@ -115,7 +115,7 @@ td a:hover
     display: inline-flex;
     box-sizing: content-box;
     width: 2.6em;
-    height: 1.4em;
+    height: 1.2em;
     border: 2px solid #5f6368;
     border-radius: 1em;
     vertical-align: middle;
@@ -160,6 +160,11 @@ td a:hover
 .toggle-switch-Unknown::before
 {
     display: none;
+}
+
+.update-failed
+{
+    color: red;
 }
 
 .flex-container

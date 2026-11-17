@@ -252,11 +252,8 @@ bool SmartHomeClass::resetEnergy()
 {
     Tracer tracer("SmartHomeClass::resetEnergy");
 
-    if (devices.empty())
+    if (_state != SmartHomeState::Ready || devices.empty())
         return false;
-
-    if (_devicesMutex != nullptr)
-        xSemaphoreTake(_devicesMutex, portMAX_DELAY);
 
     _energyOffsets.clear();
     for (SmartDevice* devicePtr : devices)
@@ -267,43 +264,13 @@ bool SmartHomeClass::resetEnergy()
 
     bool success = saveEnergyOffsets();
 
-    if (_devicesMutex != nullptr)
-        xSemaphoreGive(_devicesMutex);
-
     return success;
-}
-
-
-bool SmartHomeClass::sortDevicesByEnergy()
-{
-    if (_state != SmartHomeState::Ready  || _devicesMutex == nullptr)
-        return false;
-
-    xSemaphoreTake(_devicesMutex, portMAX_DELAY);
-
-    std::stable_sort(
-        devices.begin(),
-        devices.end(),
-        [](const SmartDevice* firstDevicePtr, const SmartDevice* secondDevicePtr)
-        {
-            return firstDevicePtr->getNetEnergy() > secondDevicePtr->getNetEnergy();
-        });
-    _currentDeviceIndex = 0;
-
-    xSemaphoreGive(_devicesMutex);
-    return true;
 }
 
 
 bool SmartHomeClass::begin(float powerThreshold, uint32_t powerOffDelay, uint32_t pollInterval)
 {
     Tracer tracer("SmartHomeClass::begin");
-
-    if (_devicesMutex == nullptr)
-    {
-        _logger.logEvent("SmartHome: Unable to create device mutex");
-        return false;
-    }
 
     _powerThreshold = powerThreshold;
     _powerOffDelay = powerOffDelay;
@@ -386,22 +353,23 @@ void SmartHomeClass::writeHtml(HtmlWriter& html)
     html.writeSectionEnd();
 
     html.writeSectionStart("Devices");
+    std::vector<SmartDevice*> sortedDevices = devices;
+    std::stable_sort(
+        sortedDevices.begin(),
+        sortedDevices.end(),
+        [](const SmartDevice* firstDevicePtr, const SmartDevice* secondDevicePtr)
+        {
+            return firstDevicePtr->getNetEnergy() > secondDevicePtr->getNetEnergy();
+        });
+
     html.writeTableStart();
     SmartDevice::writeHeader(html);
-    if (_devicesMutex != nullptr)
-        xSemaphoreTake(_devicesMutex, portMAX_DELAY);
-    int i = 0;
-    for (SmartDevice* smartDevicePtr : devices)
-        smartDevicePtr->writeRow(html, i++ ==_currentDeviceIndex);
+    for (SmartDevice* smartDevicePtr : sortedDevices)
+        smartDevicePtr->writeRow(html);
     html.writeTableEnd();
 
     if (_state == SmartHomeState::Ready && !devices.empty())
-    {
-        html.writeActionLink(sortDevicesByEnergyAction);
         html.writeActionLink(resetEnergyAction);
-    }
-    if (_devicesMutex != nullptr)
-        xSemaphoreGive(_devicesMutex);
 
     html.writeSectionEnd();
 
@@ -629,13 +597,6 @@ bool SmartHomeClass::discoverOnectaDevices()
 
 bool SmartHomeClass::updateDevice()
 {
-    if (_devicesMutex == nullptr)
-    {
-        _logger.logEvent("SmartHome: Cannot update devices before initialization");
-        return false;
-    }
-    xSemaphoreTake(_devicesMutex, portMAX_DELAY);
-
     time_t currentTime = time(nullptr);
 
     TRACE("Updating device #%d...\n", _currentDeviceIndex);
@@ -643,18 +604,17 @@ bool SmartHomeClass::updateDevice()
     SmartDevice* smartDevicePtr = devices[_currentDeviceIndex];
     SmartDeviceState deviceStateBefore = smartDevicePtr->state;
 
+    smartDevicePtr->lastUpdated = currentTime;
     _isAwaiting = true;
     bool success = smartDevicePtr->update(currentTime);
     _isAwaiting = false;
+    smartDevicePtr->lastUpdateFailed = !success;
 
     if (++_currentDeviceIndex >= devices.size())
         _currentDeviceIndex = 0;
 
     if (!success)
-    {
-        xSemaphoreGive(_devicesMutex);
         return false;
-    }
 
     if (smartDevicePtr->energy < smartDevicePtr->energyOffset)
     {
@@ -674,7 +634,6 @@ bool SmartHomeClass::updateDevice()
             logEntriesToSync = std::min(logEntriesToSync + 1, energyLog.size());
         }
     }
-    xSemaphoreGive(_devicesMutex);
     return true;
 }
 
@@ -783,18 +742,23 @@ bool SmartDevice::update(time_t currentTime)
 }
 
 
-void SmartDevice::writeRow(HtmlWriter& html, bool isCurrent)
+void SmartDevice::writeRow(HtmlWriter& html)
 {
-    String label = isCurrent ? "&bull; " : ""; 
-    label += name;
-
     html.writeRowStart();
-    html.writeCell(label);
+    html.writeCell(name);
     writeToggleSwitch(html, getStateLabel());
     writeToggleSwitch(html, getSwitchStateLabel());
     html.writeCell(power, F("%0.2f"));
     html.writeCell(getNetEnergy() / 1000, F("%0.3f"));
     html.writeCell(info);
+    if (lastUpdated == 0)
+        html.writeCell("Never");
+    else if (lastUpdateFailed)
+        html.writeCell(
+            "<span class=\"update-failed\">%s</span>",
+            formatTime("%H:%M:%S", lastUpdated));
+    else
+        html.writeCell(formatTime("%H:%M:%S", lastUpdated));
     html.writeCell(formatTime("%a %H:%M", energyLogEntry.start));
     html.writeCell(formatTimeSpan(energyLogEntry.getDuration()));
     html.writeCell(energyLogEntry.energyDelta, F("%0.0f"));
@@ -811,6 +775,7 @@ void SmartDevice::writeHeader(HtmlWriter& html)
     html.writeHeaderCell("P (W)");
     html.writeHeaderCell("E (kWh)");
     html.writeHeaderCell("Info");
+    html.writeHeaderCell("Updated");
     html.writeHeaderCell("Last on");
     html.writeHeaderCell("Duration");
     html.writeHeaderCell("ΔE (Wh)");
