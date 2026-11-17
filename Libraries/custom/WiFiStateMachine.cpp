@@ -22,8 +22,14 @@ constexpr uint32_t CONNECT_TIMEOUT_MS = 10000;
 constexpr uint32_t MIN_RETRY_INTERVAL_MS = 5000;
 constexpr uint32_t MAX_RETRY_INTERVAL_MS = 300000;
 
+#ifdef ESP32
+constexpr size_t RESPONSE_BUILDER_CAPACITY = 768;
+#else
+constexpr size_t RESPONSE_BUILDER_CAPACITY = 256;
+#endif
+
 bool WiFiStateMachine::_staDisconnected = false;
-StringBuilder _responseBuilder(256);
+StringBuilder _responseBuilder(RESPONSE_BUILDER_CAPACITY);
 
 
 WiFiStateMachine::WiFiStateMachine(LED& led, WiFiNTP& timeServer, ESPWebServer& webServer, StringLog& eventLog)
