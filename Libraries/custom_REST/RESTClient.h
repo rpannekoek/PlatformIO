@@ -30,10 +30,15 @@ enum struct RequestMethod
 class RESTClient
 {
     public:
+        static constexpr uint32_t DEFAULT_TLS_IDLE_TIMEOUT = 60 * 60; // 1 hour
+
         bool isInitialized = false;
 
-        RESTClient(uint16_t timeout, MemoryType memoryType = MemoryType::Auto)
-         : _memoryType(memoryType), _timeout(timeout) {}
+        RESTClient(
+                uint16_t timeout,
+                MemoryType memoryType = MemoryType::Auto,
+                uint32_t tlsIdleTimeout = DEFAULT_TLS_IDLE_TIMEOUT)
+                : _memoryType(memoryType), _timeout(timeout), _tlsIdleTimeoutMs(tlsIdleTimeout * 1000) {}
 
         String getBaseUrl() { return _baseUrl; }
         String getLastError() { return _lastError; }
@@ -92,6 +97,8 @@ class RESTClient
         MemoryType _memoryType;
         uint16_t _timeout;
         volatile uint32_t _requestMillis = 0;
+        uint32_t _lastTlsRequestMillis = 0;
+        uint32_t _tlsIdleTimeoutMs;
         uint32_t _responseTimeMs = 0;
         MemoryStream* _responsePtr = nullptr;
 

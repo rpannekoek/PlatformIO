@@ -115,7 +115,7 @@ StaticLog<ChargeLogEntry> ChargeLog(CHARGE_LOG_SIZE);
 StaticLog<ChargeStatsEntry> ChargeStats(CHARGE_STATS_SIZE);
 DayStatistics DayStats;
 Navigation Nav;
-HomeWizardP1V2Client SmartMeter;
+HomeWizardP1V2Client SmartMeter(5, 15 * SECONDS_PER_MINUTE); // 5s timeout, 15 min TLS idle timeout
 
 EVSEState state = EVSEState::Booting;
 float temperature = 0;
@@ -332,6 +332,12 @@ float determineCurrentLimit(bool awaitSmartMeter)
             WiFiSM.logEvent("Smart Meter: %s", SmartMeter.getLastError().c_str());
             return result;
         }
+    }
+
+    if (SmartMeter.electricity.size() < PersistentData.evsePhase)
+    {
+        WiFiSM.logEvent("Smart Meter: insufficient phase data");
+        return result;
     }
 
     PhaseData& phase = SmartMeter.electricity[PersistentData.evsePhase - 1];
@@ -964,7 +970,7 @@ void onWiFiInitialized()
         }
     }
 
-    if (SmartMeter.isInitialized && !WiFiSM.isConnected())
+    if (SmartMeter.isInitialized && !SmartMeter.isRequestPending() && !WiFiSM.isConnected())
         SmartMeter.resetTLS();
 }
 

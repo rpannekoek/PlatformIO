@@ -46,7 +46,10 @@ class HomeWizardP1V2Client : public RESTClient
         BatteryInfo batteries;
 
         // Constructor
-        HomeWizardP1V2Client(uint16_t timeout = 5) : RESTClient(timeout) {}
+        HomeWizardP1V2Client(
+            uint16_t timeout = 5,
+            uint32_t tlsIdleTimeout = RESTClient::DEFAULT_TLS_IDLE_TIMEOUT)
+            : RESTClient(timeout, MemoryType::Auto, tlsIdleTimeout) {}
 
         bool begin(const char* host);
         String getBearerToken(const String& name);

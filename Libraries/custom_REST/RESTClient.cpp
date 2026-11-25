@@ -131,7 +131,7 @@ int RESTClient::requestData(const String& urlSuffix)
 
 int RESTClient::awaitData(const String& urlSuffix)
 {
-    Tracer tracer("RESTClient::awaitData");
+    Tracer tracer("RESTClient::awaitData", urlSuffix.c_str());
     
     constexpr uint32_t pollIntervalMs = 10;
     const uint32_t timeoutMs = static_cast<uint32_t>(_timeout) * 1000;
@@ -305,6 +305,9 @@ int RESTClient::startRequest(const String& url)
     bool success;
     if (url.startsWith("https:"))
     {
+        if (_tlsClientPtr && _tlsIdleTimeoutMs && (millis() - _lastTlsRequestMillis) >= _tlsIdleTimeoutMs)
+            resetTLS();
+
         if (!_tlsClientPtr)
         {
             _tlsClientPtr = new NetworkClientSecure();
@@ -313,6 +316,7 @@ int RESTClient::startRequest(const String& url)
             else
                 _tlsClientPtr->setCACert(_certificate);
         }
+
         success = _httpClient.begin(*_tlsClientPtr, url); 
     }
     else
@@ -398,6 +402,9 @@ void RESTClient::runRequest(RequestJob& requestJob)
     }
 
     _responseTimeMs = millis() - startedAt;
+    if (requestJob.url.startsWith("https:"))
+        _lastTlsRequestMillis = millis();
+
     requestJob.result = result;
     if (requestJob.asynchronous)
     {
@@ -432,19 +439,10 @@ int RESTClient::request(RequestMethod method, const String& urlSuffix, const Str
 
 void RESTClient::resetTLS() 
 {
-    constexpr uint32_t waitTimeoutMs = 30000;
-    uint32_t waitStartedAt = millis();
-
-    while (isRequestPending() && millis() - waitStartedAt < waitTimeoutMs)
-        delay(1);
-
-    if (isRequestPending())
-    {
-        setLastError("Timed out waiting for pending request before resetting TLS");
-        return;
-    }
-
     if (!_tlsClientPtr) return;
+
+    Tracer tracer("RESTClient::resetTLS");
+
     if (_tlsClientPtr->connected()) _tlsClientPtr->stop();
     delete _tlsClientPtr;
     _tlsClientPtr = nullptr;
