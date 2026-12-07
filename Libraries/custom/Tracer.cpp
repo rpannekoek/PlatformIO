@@ -19,7 +19,7 @@ void Tracer::traceTo(Print& dest)
 }
 
 
-void Tracer::trace(String format, ...)
+void Tracer::trace(const String& format, ...)
 {
     if (_traceToPtr == nullptr)
         return;
@@ -80,7 +80,7 @@ void Tracer::traceHeapStats(const char* heapName, uint32_t total, uint32_t free,
 }
 
 
-void Tracer::hexDump(uint8_t* data, size_t length)
+void Tracer::hexDump(const uint8_t* data, size_t length)
 {
     if (_traceToPtr == nullptr) return;
     
@@ -115,21 +115,43 @@ void Tracer::hexDump(uint8_t* data, size_t length)
     }
 }
 
-//Constructor
-Tracer::Tracer(String name, const char* arg)
+String Tracer::getCoreID()
 {
-    static char coreID[16];
-#ifdef ESP32    
-    snprintf(coreID, sizeof(coreID), "[Core #%d]", xPortGetCoreID());
+#ifdef ESP32
+    String result = "[Core ";
+    result += xPortGetCoreID();
+    result += "]";
+    return result;    
 #else
-    coreID[0] = 0;
+    return String();
 #endif 
+}
+
+//Constructor
+Tracer::Tracer(const String& name, const char* arg)
+{
+    if (arg == nullptr)
+        trace(F("%s() entry %s\n"), name.c_str(), getCoreID().c_str());
+    else
+        trace(F("%s(\"%s\") entry %s\n"), name.c_str(), arg, getCoreID().c_str());
 
     _name = name;
-    if (arg == nullptr)
-        trace(F("%s() entry %s\n"), _name.c_str(), coreID);
-    else
-        trace(F("%s(\"%s\") entry %s\n"), _name.c_str(), arg, coreID);
+    _startMicros = micros();
+}
+
+Tracer::Tracer(const String& name, const String& format, ...)
+{
+    char params[96];
+
+    va_list args;
+    va_start(args, format);
+    vsnprintf(params, sizeof(params), format.c_str(), args);
+    _traceMsg[sizeof(params) - 1] = 0;
+    va_end(args);
+
+    trace(F("%s(%s) entry %s\n"), name.c_str(), params, getCoreID().c_str());
+
+    _name = name;
     _startMicros = micros();
 }
 
