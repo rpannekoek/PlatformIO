@@ -267,7 +267,7 @@ void HtmlWriter::writeSubmitButton(const String& label, const String& cssClass)
 
 void HtmlWriter::writeLabel(const String& label, const String& forId)
 {
-    if (label.length() == 0) return;
+    if (label.isEmpty()) return;
     _output.printf(
         F("<label for=\"%s\">%s</label>"), 
         forId.c_str(),
@@ -303,12 +303,12 @@ void HtmlWriter::writeNumberBox(
 {
     float step = pow10f(-decimals);
 
-    int length = snprintf(
+    snprintf(
         _strBuffer,
-        sizeof(_strBuffer) - 1,
+        sizeof(_strBuffer),
         "<input type=\"number\" id=\"%%s\" name=\"%%s\" value=\"%%0.%df\" min=\"%%0.%df\" max=\"%%0.%df\" step=\"%%0.%df\">\r\n",
         decimals, decimals, decimals, decimals);
-    _strBuffer[length] = 0;
+    _strBuffer[sizeof(_strBuffer) - 1] = 0;
 
     writeLabel(label, name);
     _output.printf(
@@ -427,7 +427,7 @@ void HtmlWriter::writeSectionEnd()
 
 void HtmlWriter::writeDivStart(const String& cssClass)
 {
-    if (cssClass.length() == 0)
+    if (cssClass.isEmpty())
         _output.println(F("<div>"));
     else
         _output.printf(F("<div class=\"%s\">\r\n"), cssClass.c_str());
@@ -444,9 +444,9 @@ void HtmlWriter::writeDiv(const String& cssClass, const __FlashStringHelper* for
 {
     va_list args;
     va_start(args, format);
-    int length = vsnprintf(_strBuffer, sizeof(_strBuffer) - 1, (const char*)format, args);
-    _strBuffer[length] = 0;
+    vsnprintf(_strBuffer, sizeof(_strBuffer), (const char*)format, args);
     va_end(args);
+    _strBuffer[sizeof(_strBuffer) - 1] = 0;
 
     writeDivStart(cssClass);
     _output.print(_strBuffer);
@@ -458,9 +458,9 @@ void HtmlWriter::writeDiv(const String& format, ...)
 {
     va_list args;
     va_start(args, format);
-    int length = vsnprintf(_strBuffer, sizeof(_strBuffer) - 1, format.c_str(), args);
-    _strBuffer[length] = 0;
+    vsnprintf(_strBuffer, sizeof(_strBuffer), format.c_str(), args);
     va_end(args);
+    _strBuffer[sizeof(_strBuffer) - 1] = 0;
 
     writeDivStart();
     _output.print(_strBuffer);
@@ -470,7 +470,7 @@ void HtmlWriter::writeDiv(const String& format, ...)
 
 void HtmlWriter::writePreStart(const String& cssClass)
 {
-    if (cssClass.length() == 0)
+    if (cssClass.isEmpty())
         _output.println(F("<pre>"));
     else
         _output.printf(F("<pre class=\"%s\">\r\n"), cssClass.c_str());
@@ -542,9 +542,9 @@ void HtmlWriter::writeCell(const String& format, ...)
 {
     va_list args;
     va_start(args, format);
-    int length = vsnprintf(_strBuffer, sizeof(_strBuffer) - 1, format.c_str(), args);
-    _strBuffer[length] = 0;
+    vsnprintf(_strBuffer, sizeof(_strBuffer), format.c_str(), args);
     va_end(args);
+    _strBuffer[sizeof(_strBuffer) - 1] = 0;
 
     return writeCell(_strBuffer);
 }
@@ -588,9 +588,9 @@ void HtmlWriter::writeRow(const String& name, const String& format, ...)
 {
     va_list args;
     va_start(args, format);
-    int length = vsnprintf(_strBuffer, sizeof(_strBuffer) - 1, format.c_str(), args);
-    _strBuffer[length] = 0;
+    vsnprintf(_strBuffer, sizeof(_strBuffer), format.c_str(), args);
     va_end(args);
+    _strBuffer[sizeof(_strBuffer) - 1] = 0;
 
     _output.printf(
         F("<tr><th>%s</th><td>%s</td></tr>\r\n"),
@@ -617,9 +617,9 @@ void HtmlWriter::writeParagraph(const String& format, ...)
 {
     va_list args;
     va_start(args, format);
-    int length = vsnprintf(_strBuffer, sizeof(_strBuffer) - 1, format.c_str(), args);
-    _strBuffer[length] = 0;
+    vsnprintf(_strBuffer, sizeof(_strBuffer), format.c_str(), args);
     va_end(args);
+    _strBuffer[sizeof(_strBuffer) - 1] = 0;
 
     _output.print(F("<p>"));
     _output.print(_strBuffer);
@@ -649,7 +649,7 @@ void HtmlWriter::writeActionLink(
         cssClass.c_str(),
         action.c_str(),
         static_cast<long long>(currentTime));
-    if (icon.length() != 0)
+    if (!icon.isEmpty()) 
         _output.printf(F("<img class=\"icon\" src=\"%s\">"), icon.c_str());
     _output.print(F("<span class=\"label\">"));
     _output.print(label);
