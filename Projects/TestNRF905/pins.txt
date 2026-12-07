@@ -1,0 +1,12 @@
+nRF905                LOLIN D32 Pro
+Vcc     - White     - 3.3V
+TXEN    - Gray      - 32
+CE      - Purple    - 33   
+PWR     - Blue      - 22 (SCL)
+CD      - (None)    - 
+DR      - Green     - 21 (SDA)
+MISO    - Yellow    - 19 (MISO)
+MOSI    - Orange    - 23 (MOSI)
+SCK     - Red       - 18 (SCK)
+CS      - Brown     - 5 (SS)
+GND     - Black     - GND
