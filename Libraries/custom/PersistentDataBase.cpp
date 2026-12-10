@@ -1,6 +1,8 @@
 #include "PersistentDataBase.h"
 #include "Tracer.h"
 #include <EEPROM.h>
+#include <errno.h>
+#include <stdlib.h>
 
 constexpr uint32_t INITIALIZED_MAGIC = 0xCAFEBABE;
 
@@ -129,6 +131,18 @@ void PersistentDataBase::addIntegerField(int& value, PGM_P label, int minValue, 
     fieldPtr->maxValue = maxValue;
     fieldPtr->defaultValue = defaultValue;
     addField(fieldPtr, sizeof(int));
+}
+
+void PersistentDataBase::addHexField(uint32_t& value, PGM_P label, uint32_t minValue, uint32_t maxValue, uint8_t hexDigits, uint32_t defaultValue)
+{
+    PersistentHexField* fieldPtr = new PersistentHexField;
+    fieldPtr->valuePtr = &value;
+    fieldPtr->label = label;
+    fieldPtr->minValue = minValue;
+    fieldPtr->maxValue = maxValue;
+    fieldPtr->defaultValue = defaultValue;
+    fieldPtr->hexDigits = std::max(static_cast<uint8_t>(1), std::min(hexDigits, static_cast<uint8_t>(8)));
+    addField(fieldPtr, sizeof(uint32_t));
 }
 
 
@@ -267,6 +281,44 @@ void PersistentIntegerField::writeHtml(HtmlWriter& html, const String& id)
 void PersistentIntegerField::parse(const String& str)
 {
     *valuePtr = str.toInt();
+}
+
+void PersistentHexField::initialize()
+{
+    *valuePtr = defaultValue;
+}
+
+
+void PersistentHexField::validate()
+{
+    *valuePtr = std::min(std::max(*valuePtr, minValue), maxValue);
+}
+
+
+void PersistentHexField::writeHtml(HtmlWriter& html, const String& id)
+{
+    char valueBuffer[9];
+    snprintf(valueBuffer, sizeof(valueBuffer), "%0*X", hexDigits, static_cast<unsigned int>(*valuePtr));
+    html.writeTextBox(id, label, valueBuffer, hexDigits);
+}
+
+
+void PersistentHexField::parse(const String& str)
+{
+    const char* startPtr = str.c_str();
+    char firstChar = *startPtr;
+    if (!((firstChar >= '0' && firstChar <= '9') ||
+        (firstChar >= 'a' && firstChar <= 'f') ||
+        (firstChar >= 'A' && firstChar <= 'F')))
+        return;
+
+    char* endPtr;
+    errno = 0;
+    unsigned long parsedValue = strtoul(startPtr, &endPtr, 16);
+    if (endPtr == startPtr || *endPtr != 0 || errno == ERANGE || parsedValue > UINT32_MAX)
+        return;
+
+    *valuePtr = static_cast<uint32_t>(parsedValue);
 }
 
 

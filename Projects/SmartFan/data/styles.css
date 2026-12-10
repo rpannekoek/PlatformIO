@@ -84,15 +84,40 @@ td a:hover
 
 .button
 {
-    display: inline-block;
-    font-size: 2em;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+    font-size: 1em;
+    line-height: 1.2;
     text-decoration: none;
-    color: white;
-    background-color: green;
-    padding: 0.5em;
-    border: none;
-    border-radius: 0.5em;
+    color: #202936;
+    background-color: #f3f5f7;
+    padding: 0.55em 0.9em;
+    border: 1px solid #9aa4af;
+    border-radius: 0.35em;
+    box-shadow: 0 2px 0 #9aa4af;
     margin-top: 0.5em;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+
+.button:hover
+{
+    background-color: #e4e9ee;
+}
+
+.button:active
+{
+    background-color: #d7dee5;
+    box-shadow: 0 1px 0 #9aa4af;
+    transform: translateY(1px);
+}
+
+.button:focus-visible
+{
+    outline: 3px solid #315f9b;
+    outline-offset: 2px;
 }
 
 .flex-container

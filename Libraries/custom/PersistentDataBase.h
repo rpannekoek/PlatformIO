@@ -2,6 +2,7 @@
 #define PERSISTENT_DATA_BASE_H
 
 #include <stddef.h>
+#include <stdint.h>
 #include <pgmspace.h>
 #include <vector>
 #include <HtmlWriter.h>
@@ -39,6 +40,20 @@ struct PersistentIntegerField : PersistentDataField
     int minValue;
     int maxValue;
     int defaultValue;
+
+    void initialize() override;
+    void validate() override;
+    void writeHtml(HtmlWriter& html, const String& id) override;
+    void parse(const String& str) override;
+};
+
+struct PersistentHexField : PersistentDataField
+{
+    uint32_t* valuePtr;
+    uint32_t minValue;
+    uint32_t maxValue;
+    uint32_t defaultValue;
+    uint8_t hexDigits;
 
     void initialize() override;
     void validate() override;
@@ -98,6 +113,7 @@ struct PersistentDataBase
         void addStringField(char* value, size_t size, PGM_P label, PGM_P defaultValue = nullptr);
         void addPasswordField(char* value, size_t size, PGM_P label);
         void addIntegerField(int& value, PGM_P label, int minValue, int maxValue, int defaultValue = 0);
+        void addHexField(uint32_t& value, PGM_P label, uint32_t minValue, uint32_t maxValue, uint8_t hexDigits, uint32_t defaultValue = 0);
         void addTimeSpanField(int& value, PGM_P label, int minValue, int maxValue, int defaultValue = 0);
         void addFloatField(float& value, PGM_P label, int decimals, float minValue, float maxValue, float defaultValue = 0.0);
         void addBooleanField(bool& value, PGM_P label, bool defaultValue = false, size_t dataSize = sizeof(bool));

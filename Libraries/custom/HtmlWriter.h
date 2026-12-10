@@ -30,7 +30,7 @@ class HtmlWriter
         void writeSubmitButton(const String& label, const String& cssClass = String("submit"));
         void writeLabel(const String& label, const String& forId);
         void writeTextBox(const String& name, const String& label, const String& value, uint16_t maxLength, const String& type = String("text"));
-        void writeNumberBox(const String& name, const String& label, float value, float minValue, float maxValue, int decimals = 0);
+        void writeNumberBox(const String& name, const String& label, float value, float minValue, float maxValue, int decimals = 0, bool readOnly = false);
         void writeCheckbox(const String& name, const String& label, bool value);
         void writeRadioButtons(const String& name, const String& label, const char** values, int numValues, int index);
         void writeSlider(const String& name, const String& label, const String& unitOfMeasure, int value, int minValue, int maxValue, int denominator = 1);

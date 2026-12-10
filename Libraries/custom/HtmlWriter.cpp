@@ -299,15 +299,17 @@ void HtmlWriter::writeNumberBox(
     float value,
     float minValue,
     float maxValue,
-    int decimals)
+    int decimals,
+    bool readOnly)
 {
     float step = pow10f(-decimals);
 
     snprintf(
         _strBuffer,
         sizeof(_strBuffer),
-        "<input type=\"number\" id=\"%%s\" name=\"%%s\" value=\"%%0.%df\" min=\"%%0.%df\" max=\"%%0.%df\" step=\"%%0.%df\">\r\n",
-        decimals, decimals, decimals, decimals);
+        "<input type=\"number\" id=\"%%s\" name=\"%%s\" value=\"%%0.%df\" min=\"%%0.%df\" max=\"%%0.%df\" step=\"%%0.%df\" %s>\r\n",
+        decimals, decimals, decimals, decimals,
+        readOnly ? "readonly" : "");
     _strBuffer[sizeof(_strBuffer) - 1] = 0;
 
     writeLabel(label, name);

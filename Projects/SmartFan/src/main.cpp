@@ -1,6 +1,6 @@
 #include <Arduino.h>
-#include <deque>
-#include <bme68xLibrary.h>
+#include <ArduinoJson.h>
+#include <cstdlib>
 #include <ESPWiFi.h>
 #include <ESPWebServer.h>
 #include <ESPFileSystem.h>
@@ -14,11 +14,15 @@
 #include <WiFiStateMachine.h>
 #include <HtmlWriter.h>
 #include <Navigation.h>
+#include <Zehnder.h>
 #include "Constants.h"
 #include "PersistentData.h"
 #include "FanLogEntry.h"
-#include "FanControl.h"
-#include "MovingAverage.h"
+#include "DayStats.h"
+
+constexpr int HTTP_OK = 200;
+constexpr int HTTP_BAD_REQUEST = 400;
+constexpr int HTTP_SERVER_ERROR = 500;
 
 enum FileId
 {
@@ -54,149 +58,42 @@ HtmlWriter Html(HttpResponse, Files[Logo], Files[Styles]);
 StringLog EventLog(MAX_EVENT_LOG_SIZE, 128);
 WiFiStateMachine WiFiSM(BuiltinLED, TimeServer, WebServer, EventLog);
 Navigation Nav;
-FanControlClass FanControl(FAN_DAC_PIN, FAN_ADC_PIN);
-MovingAverage HumidityBaseline(100); // 100 points; 5 minutes @ 3s sample rate
+nRF905 NRF905Radio(
+    BuiltinLED,
+    SPI,
+    NRF905_CS_PIN,
+    NRF905_CE_PIN,
+    NRF905_PWR_PIN,
+    NRF905_TXEN_PIN,
+    NRF905_DR_PIN,
+    NRF905_CD_PIN);
+ZehnderDevice ZehnderDev(NRF905Radio);
 
 StaticLog<FanLogEntry> FanLog(FAN_LOG_SIZE);
 FanLogEntry NewFanLogEntry;
 FanLogEntry* lastFanLogEntryPtr = nullptr;
-int fanLogAggregations = 0;
 int fanLogEntriesToSync = 0;
 
+StaticLog<DayStats> DayStatsLog(DAY_STATS_LOG_SIZE);
+DayStats* lastDayStatsEntryPtr = nullptr;
+time_t lastDayStatsUpdateTime = 0;
 
 time_t currentTime = 0;
-time_t calibrateUntil = 0;
-time_t iaqPollTime = 0;
+time_t fanPollTime = 0;
 time_t syncFTPTime = 0;
 time_t lastFTPSyncTime = 0;
 
-Bme68x IAQSensor;
-bme68xData IAQData;
-int8_t lastBmeStatus = BME68X_OK;
-
-
-bool checkIAQStatus()
-{
-    bool result = true;
-
-    int8_t bmeStatus = IAQSensor.checkStatus(); 
-    if (bmeStatus != BME68X_OK) 
-    {
-        if (bmeStatus != lastBmeStatus)
-            WiFiSM.logEvent(F("BME: %s"), IAQSensor.statusString().c_str());
-        result = false;
-    }
-
-    lastBmeStatus = bmeStatus;
-    return result;
-}
-
-
-bool initializeIAQSensor()
-{
-    Tracer tracer("initializeIAQSensor");
-
-    if (!Wire.begin(BME_SDA_PIN, BME_SCL_PIN, 400000))
-    {
-        WiFiSM.logEvent("Unable to initialize I2C");
-        return false;
-    }
-    
-    IAQSensor.begin(BME68X_I2C_ADDR_HIGH, Wire);
-    if (!checkIAQStatus()) 
-    {
-        WiFiSM.logEvent("Unable to initialize IAQ sensor");
-        return false;
-    }
-
-    IAQSensor.setTPH(BME68X_OS_4X, BME68X_OS_4X, BME68X_OS_8X);
-
-    TRACE(
-        "BME measure duration: %0.1f ms\n",
-        float(IAQSensor.getMeasDur(BME68X_FORCED_MODE)) / 1000);
-
-    const bme68xHeatrConf& heaterConf = IAQSensor.getHeaterConfiguration();
-    TRACE(
-        "BME heater: enable=%d, temp=%d, duration=%d\n",
-        heaterConf.enable,
-        heaterConf.heatr_temp,
-        heaterConf.heatr_dur);
-
-    WiFiSM.logEvent("BME sensor ID: %u", IAQSensor.getUniqueId());
-    return true;
-}
-
-
-void updateIAQSensorValues()
-{
-    // HumidityBaseline uses integers; store humidity * 10 to have one decimal resolution.
-    HumidityBaseline.addValue(roundf(IAQData.humidity * 10));
-    float avgHumidity = HumidityBaseline.getAverage() / 10;
-
-    if (calibrateUntil == 0)
-        FanControl.setHumidity(IAQData.humidity, avgHumidity);
-    else if (currentTime >= calibrateUntil)
-        calibrateUntil = 0;
-
-    NewFanLogEntry.time = currentTime;
-    NewFanLogEntry.humidity = IAQData.humidity;
-    NewFanLogEntry.humidityBaselineDelta = IAQData.humidity - avgHumidity;
-    NewFanLogEntry.temperature = IAQData.temperature;
-    NewFanLogEntry.pressure = IAQData.pressure / 100; // hPa
-    NewFanLogEntry.fanLevel = FanControl.getLevel();
-
-    if ((lastFanLogEntryPtr == nullptr) || !NewFanLogEntry.equals(lastFanLogEntryPtr))
-    {
-        lastFanLogEntryPtr = FanLog.add(&NewFanLogEntry);
-        fanLogEntriesToSync = std::min(fanLogEntriesToSync + 1, FAN_LOG_SIZE);
-        if ((fanLogEntriesToSync == PersistentData.ftpSyncEntries) && PersistentData.isFTPEnabled())
-            syncFTPTime = currentTime;
-    }
-}
-
-
-void handleHttpLevelRequest()
-{
-    Tracer tracer("handleHttpLevelRequest");
-
-    if (WebServer.hasArg("set"))
-    {
-        String set = WebServer.arg("set");
-        if (set == "max")
-            FanControl.setMaxLevel();
-        else
-        {
-            int level = set.toInt();
-            if ((level > 0) && (level <= 100))
-            {
-                uint32_t duration = WebServer.hasArg("duration") ? WebServer.arg("duration").toInt() : 0;
-                FanControl.setLevel(level, duration);
-            }
-            else
-                TRACE("Invalid level: '%s'\n", set.c_str());
-        }
-    }
-
-    HttpResponse.clear();
-    HttpResponse.printf(F("{ \"level\": %d"), FanControl.getLevel());
-    if (FanControl.keepLevelUntil() != 0)
-        HttpResponse.printf(F(", \"keepUntil\": \"%s\""), formatTime("%T", FanControl.keepLevelUntil()));
-    HttpResponse.println(" }");
-
-    WebServer.send(200, ContentTypeJson, HttpResponse.c_str());
-}
-
-
 void writeFanLogCsv(Print& output, int entriesFromEnd)
 {
-    FanLogEntry* logEntryPtr = (entriesFromEnd == 0)
-        ? FanLog.getFirstEntry()
-        : FanLog.getEntryFromEnd(entriesFromEnd);
+    StaticLog<FanLogEntry>::iterator logEntryIterator =
+        (entriesFromEnd < 0 || entriesFromEnd > FanLog.count())
+            ? FanLog.end()
+            : FanLog.at(-entriesFromEnd);
 
-    while (logEntryPtr != nullptr)
+    while (logEntryIterator != FanLog.end())
     {
-        logEntryPtr->writeCsv(output);
-        logEntryPtr = FanLog.getNextEntry();
+        logEntryIterator->writeCsv(output);
+        ++logEntryIterator;
     }
 }
 
@@ -240,28 +137,57 @@ bool trySyncFTP(Print* printTo)
 void onTimeServerSynced()
 {
     currentTime = TimeServer.getCurrentTime();
-    iaqPollTime = currentTime;
-    initializeIAQSensor();
+}
+
+
+void updateFanLog()
+{
+    NewFanLogEntry.time = currentTime;
+    NewFanLogEntry.fanSettings = ZehnderDev.fanSettings;
+
+    if ((lastFanLogEntryPtr == nullptr) || !NewFanLogEntry.isSimilarTo(*lastFanLogEntryPtr))
+    {
+        lastFanLogEntryPtr = FanLog.add(NewFanLogEntry);
+        fanLogEntriesToSync = std::min(fanLogEntriesToSync + 1, FAN_LOG_SIZE);
+        if ((fanLogEntriesToSync == PersistentData.ftpSyncEntries) && PersistentData.isFTPEnabled())
+            syncFTPTime = currentTime;
+    }
+}
+
+
+void updateDayStats()
+{
+    if (lastDayStatsEntryPtr == nullptr || currentTime > lastDayStatsEntryPtr->dayStartTime + SECONDS_PER_DAY)
+    {
+        DayStats newDayStatsEntry
+        {
+            .dayStartTime = getStartOfDay(currentTime)
+        };
+        lastDayStatsEntryPtr = DayStatsLog.add(newDayStatsEntry);
+    }
+    else
+    {
+        float power = ZehnderDev.fanSettings.getPowerEstimate();
+        uint32_t duration = currentTime - lastDayStatsUpdateTime;
+        lastDayStatsEntryPtr->update(duration, power, PersistentData.fanPowerThreshold);
+    }
+
+    lastDayStatsUpdateTime = currentTime;
 }
 
 
 void onWiFiInitialized()
 {
-    if (currentTime >= iaqPollTime)
+    if ((currentTime >= fanPollTime) && ZehnderDev.getNetworkId() != 0)
     {
-        iaqPollTime = currentTime + IAQ_POLL_INTERVAL;
-        BuiltinLED.setOn();
-        if (checkIAQStatus())
+        fanPollTime = currentTime + SECONDS_PER_MINUTE;
+        if (ZehnderDev.getFanSettings())
         {
-            IAQSensor.setOpMode(BME68X_FORCED_MODE);
-            delay((IAQSensor.getMeasDur() / 1000) + 1);
-            if (IAQSensor.fetchData())
-            {
-                IAQSensor.getData(IAQData);
-                updateIAQSensorValues();
-            }
+            updateFanLog();
+            updateDayStats();
         }
-        BuiltinLED.setOff();
+        else
+            WiFiSM.logEvent("Zehnder: %s", ZehnderDev.getLastError().c_str());
     }
 
     if (!WiFiSM.isConnected()) return;
@@ -291,6 +217,7 @@ void onWiFiInitialized()
 void handleHttpSyncFTPRequest()
 {
     Tracer tracer("handleHttpSyncFTPRequest");
+    ChunkedResponse response(HttpResponse, WebServer, ContentTypeHtml);
 
     Html.writeHeader("FTP Sync", Nav);
 
@@ -308,18 +235,17 @@ void handleHttpSyncFTPRequest()
 
     Html.writeHeading("CSV headers", 2);
     Html.writePreStart();
-    HttpResponse.println("Time;Humidity (%);Delta (%);T (°C);P (hPa);Fan (%)");
+    FanLogEntry::writeCsvHeader(HttpResponse);
     Html.writePreEnd();
 
     Html.writeFooter();
-
-    WebServer.send(200, ContentTypeHtml, HttpResponse.c_str());
 }
 
 
 void handleHttpEventLogRequest()
 {
     Tracer tracer("handleHttpEventLogRequest");
+    ChunkedResponse response(HttpResponse, WebServer, ContentTypeHtml);
 
     Html.writeHeader("Event log", Nav);
 
@@ -329,28 +255,18 @@ void handleHttpEventLogRequest()
         WiFiSM.logEvent("Event log cleared.");
     }
 
-    const char* event = EventLog.getFirstEntry();
-    while (event != nullptr)
-    {
+    for (const char* event : EventLog)
         Html.writeDiv("%s", event);
-        event = EventLog.getNextEntry();
-    }
 
     Html.writeActionLink("clear", "Clear event log", currentTime, ButtonClass);
-
     Html.writeFooter();
-
-    WebServer.send(200, ContentTypeHtml, HttpResponse.c_str());
 }
 
 
 void handleHttpFanLogRequest()
 {
     Tracer tracer("handleHttpFanLogRequest");
-
-    // Use chunked response
-    WebServer.setContentLength(CONTENT_LENGTH_UNKNOWN);
-    WebServer.send(200, ContentTypeHtml, "");
+    ChunkedResponse response(HttpResponse, WebServer, ContentTypeHtml);
 
     Html.writeHeader("Fan Log", Nav);
 
@@ -359,79 +275,209 @@ void handleHttpFanLogRequest()
     Html.writePager(totalPages, currentPage);
 
     Html.writeTableStart();
-    Html.writeRowStart();
-    Html.writeHeaderCell("Time");
-    Html.writeHeaderCell("Humidity (%)");
-    Html.writeHeaderCell("Delta (%)");
-    Html.writeHeaderCell("T (°C)");
-    Html.writeHeaderCell("P (hPa)");
-    Html.writeHeaderCell("Fan (%)");
-    Html.writeRowEnd();
+    FanLogEntry::writeHtmlHeader(Html);
 
-    FanLogEntry* logEntryPtr = FanLog.getFirstEntry();
-    for (int i = 0; (i < (currentPage * FAN_LOG_PAGE_SIZE)) && (logEntryPtr != nullptr); i++)
-        logEntryPtr = FanLog.getNextEntry();
+    StaticLog<FanLogEntry>::iterator logEntryIterator = (currentPage >= totalPages)
+        ? FanLog.end()
+        : FanLog.at(std::max(currentPage, 0) * FAN_LOG_PAGE_SIZE);
 
-    for (int i = 0; (i < FAN_LOG_PAGE_SIZE) && (logEntryPtr != nullptr); i++)
+    for (int i = 0; (i < FAN_LOG_PAGE_SIZE) && (logEntryIterator != FanLog.end()); i++, ++logEntryIterator)
     {
-        logEntryPtr->writeHtml(Html);
-        if (HttpResponse.length() >= HTTP_CHUNK_SIZE)
-        {
-            WebServer.sendContent(HttpResponse.c_str(), HttpResponse.length());
-            HttpResponse.clear();
-        }
-        logEntryPtr = FanLog.getNextEntry();
+        logEntryIterator->writeHtml(Html);
     }
 
     Html.writeTableEnd();
     Html.writeFooter();
-
-    WebServer.sendContent(HttpResponse.c_str(), HttpResponse.length());
-    WebServer.sendContent("");
 }
 
 
-void handleHttpCalibrateFormRequest()
+bool parseFanSpeedPreset(const String& name, FanSpeedPreset& preset)
 {
-    Tracer tracer("handleHttpCalibrateFormRequest");
+    if (name.equalsIgnoreCase("Low"))
+        preset = FanSpeedPreset::Low;
+    else if (name.equalsIgnoreCase("Medium"))
+        preset = FanSpeedPreset::Medium;
+    else if (name.equalsIgnoreCase("High"))
+        preset = FanSpeedPreset::High;
+    else if (name.equalsIgnoreCase("Max"))
+        preset = FanSpeedPreset::Max;
+    else
+        return false;
 
-    int8_t level = WebServer.hasArg("level") ? WebServer.arg("level").toInt() : 50;
+    return true;
+}
 
-    calibrateUntil = currentTime + CALIBRATE_TIME + SECONDS_PER_MINUTE;
-    FanControl.setLevel(level, CALIBRATE_TIME);
-    delay(500);
-    float adcVoltage = FanControl.getVoltage();
 
-    Html.writeHeader("Calibrate", Nav);
+bool parseUnsignedValue(const String& value, uint8_t maximum, uint8_t& result)
+{
+    const char* valuePtr = value.c_str();
+    if (*valuePtr < '0' || *valuePtr > '9') return false;
 
-    Html.writeFormStart("/calibrate", "grid");
-    Html.writeNumberBox("level", "Fan level (%)", level, 0, 100);
-    Html.writeNumberBox("voltage", "Voltage", adcVoltage, 1, 12, 2);
-    Html.writeSubmitButton("Calibrate");
-    Html.writeFormEnd();
+    char* endPtr;
+    long parsed = std::strtol(valuePtr, &endPtr, 10);
+    if (*endPtr != '\0' || parsed > maximum) return false;
+
+    result = static_cast<uint8_t>(parsed);
+    return true;
+}
+
+
+int handleSpeedChangeRequest(String& errorMessage)
+{
+    if (WebServer.args() == 0) return HTTP_OK;
+
+    int percentageCount = 0;
+    int speedPresetCount = 0;
+    int timerCount = 0;
+    for (int i = 0; i < WebServer.args(); i++)
+    {
+        String argumentName = WebServer.argName(i);
+        if (argumentName == "percentage")
+            percentageCount++;
+        else if (argumentName == "speedPreset")
+            speedPresetCount++;
+        else if (argumentName == "timer")
+            timerCount++;
+        else
+        {
+            errorMessage = "Unsupported query parameter";
+            return HTTP_BAD_REQUEST;
+        }
+    }
+
+    if (percentageCount > 1 || speedPresetCount > 1 || timerCount > 1)
+    {
+        errorMessage = "Duplicate query parameter";
+        return HTTP_BAD_REQUEST;
+    }
+
+    if ((!percentageCount && !speedPresetCount)
+        || (timerCount && !speedPresetCount)
+        || (percentageCount && speedPresetCount))
+    {
+        errorMessage = "Specify percentage, speedPreset, or speedPreset with timer";
+        return HTTP_BAD_REQUEST;
+    }
+
+    bool success;
+    if (speedPresetCount > 0)
+    {
+        FanSpeedPreset speedPreset;
+        if (!parseFanSpeedPreset(WebServer.arg("speedPreset"), speedPreset))
+        {
+            errorMessage = "speedPreset must be Low, Medium, High, or Max";
+            return HTTP_BAD_REQUEST;
+        }
+
+        if (timerCount > 0)
+        {
+            uint8_t timer;
+            if (!parseUnsignedValue(WebServer.arg("timer"), UINT8_MAX, timer))
+            {
+                errorMessage = "timer must be an integer from 0 to 255";
+                return HTTP_BAD_REQUEST;
+            }
+            success = ZehnderDev.setFanSpeed(speedPreset, timer);
+        }
+        else
+            success = ZehnderDev.setFanSpeed(speedPreset);
+    }
+    else
+    {
+        uint8_t percentage;
+        if (!parseUnsignedValue(WebServer.arg("percentage"), 100, percentage))
+        {
+            errorMessage = "percentage must be an integer from 0 to 100";
+            return HTTP_BAD_REQUEST;
+        }
+        success = ZehnderDev.setFanSpeed(percentage);
+    }
+
+    if (!success)
+    {
+        errorMessage = "Zehnder: ";
+        errorMessage += ZehnderDev.getLastError();
+        return HTTP_SERVER_ERROR;
+    }
+
+    WiFiSM.logEvent(
+        "Fan speed changed to %s (%u%%)",
+        ZehnderDev.fanSettings.getSpeedPresetName(),
+        ZehnderDev.fanSettings.percentage);
+
+    return HTTP_OK;
+}
+
+
+void handleHttpFanSettingsJsonRequest()
+{
+    Tracer tracer("handleHttpFanSettingsJsonRequest");
+
+    JsonDocument document;
+    String errorMessage;
+    int statusCode = handleSpeedChangeRequest(errorMessage);
+    if (statusCode != HTTP_OK)
+        document["error"] = errorMessage;
+    else
+    {
+        const FanSettings& fanSettings = ZehnderDev.fanSettings;
+        document["percentage"] = fanSettings.percentage;
+        document["speedPreset"] = fanSettings.getSpeedPresetName();
+        document["timer"] = fanSettings.timer;
+    }
+
+    String json;
+    serializeJson(document, json);
+    WebServer.send(statusCode, ContentTypeJson, json);
+}
+
+
+void handleHttpDeviceRegistrationRequest()
+{
+    Tracer tracer("handleHttpDeviceRegistrationRequest");
+    ChunkedResponse response(HttpResponse, WebServer, ContentTypeHtml);
+
+    Html.writeHeader("Device Registration", Nav);
+
+    if (PersistentData.networkId != 0)
+        Html.writeParagraph("This device is already registered with Network ID: %08X.", PersistentData.networkId);
+
+    if (WiFiSM.shouldPerformAction("discover"))
+    {
+        if (ZehnderDev.discoverNetwork())
+        {
+            Html.writeParagraph(
+                "Discovered Network ID: %08X. Fan ID: %d",
+                ZehnderDev.getNetworkId(),
+                ZehnderDev.getFanId());
+
+            PersistentData.networkId = ZehnderDev.getNetworkId();
+            PersistentData.writeToEEPROM();
+
+            if (ZehnderDev.registerDevice())
+                Html.writeParagraph("Device registered successfully.");
+            else
+                Html.writeParagraph("Registration failed: %s", ZehnderDev.getLastError().c_str());
+        }
+        else
+            Html.writeParagraph("Discovery failed: %s", ZehnderDev.getLastError().c_str());
+    }
+    else
+    {
+        Html.writeParagraph(
+            "To prepare the fan for discovery, unplug it for a few seconds, then plug it back in. "
+            "Wait for it to start up, then select the button below to begin discovery.");
+        Html.writeActionLink("discover", "Fan is ready", currentTime, ButtonClass);
+    }
 
     Html.writeFooter();
-
-    WebServer.send(200, ContentTypeHtml, HttpResponse.c_str());
-}
-
-
-void handleHttpCalibrateFormPost()
-{
-    Tracer tracer("handleHttpCalibrateFormPost");
-
-    float measuredVoltage = WebServer.arg("voltage").toFloat();
-    FanControl.calibrate(measuredVoltage, PersistentData.dacScale, PersistentData.adcScale);
-    PersistentData.validate();
-    PersistentData.writeToEEPROM();
-
-    handleHttpCalibrateFormRequest();
 }
 
 
 void handleHttpConfigFormRequest()
 {
     Tracer tracer("handleHttpConfigFormRequest");
+    ChunkedResponse response(HttpResponse, WebServer, ContentTypeHtml);
 
     Html.writeHeader("Settings", Nav);
 
@@ -449,8 +495,6 @@ void handleHttpConfigFormRequest()
         Html.writeActionLink("reset", "Reset ESP", currentTime, ButtonClass);
 
     Html.writeFooter();
-
-    WebServer.send(200, ContentTypeHtml, HttpResponse.c_str());
 }
 
 
@@ -461,10 +505,6 @@ void handleHttpConfigFormPost()
     PersistentData.parseHtmlFormData([](const String& id) -> String { return WebServer.arg(id); });
     PersistentData.validate();
     PersistentData.writeToEEPROM();
-
-    FanControl.maxLevel = PersistentData.maxLevel;
-    FanControl.maxLevelDuration = PersistentData.maxLevelDuration;
-    FanControl.humidityThreshold = PersistentData.humidityThreshold;
 
     handleHttpConfigFormRequest();
 }
@@ -479,6 +519,8 @@ void handleHttpRootRequest()
         handleHttpConfigFormRequest();
         return;
     }
+
+    ChunkedResponse response(HttpResponse, WebServer, ContentTypeHtml);
     
     Html.writeHeader("Home", Nav);
 
@@ -502,38 +544,41 @@ void handleHttpRootRequest()
     Html.writeTableEnd();
     Html.writeSectionEnd();
 
-    Html.writeSectionStart("Sensor values");
-    Html.writeTableStart();
-    Html.writeRow("Temperature", "%0.1f °C", IAQData.temperature);
-    Html.writeRow("Pressure", "%0.1f hPa", IAQData.pressure / 100);
-    Html.writeRow("Humidity", "%0.1f %%", IAQData.humidity);
-    Html.writeTableEnd();
-    Html.writeSectionEnd();
+    if (ZehnderDev.getNetworkId() != 0)
+    {
+        Html.writeSectionStart("Fan settings");
+        if (WiFiSM.shouldPerformAction("auto"))
+        {
+            if (ZehnderDev.setFanSpeed(0))
+                WiFiSM.logEvent(
+                    "Fan speed changed to %s (%u%%)",
+                    ZehnderDev.fanSettings.getSpeedPresetName(),
+                    ZehnderDev.fanSettings.percentage);
+            else
+                Html.writeParagraph("Unable to set Auto fan speed: %s", ZehnderDev.getLastError().c_str());
+        }
+        FanSettings& fanSettings = ZehnderDev.fanSettings;
+        Html.writeTableStart();
+        Html.writeRow("Percentage", "%u%%", fanSettings.percentage);
+        Html.writeRow("Speed preset", "%s", fanSettings.getSpeedPresetName());
+        Html.writeRow("Timer", "%u min", fanSettings.timer);
+        Html.writeRow("Power", "%0.1f W", fanSettings.getPowerEstimate());
+        Html.writeTableEnd();
+        if (fanSettings.speedPreset != FanSpeedPreset::Auto)
+            Html.writeActionLink("auto", "Set Auto", currentTime, ButtonClass);
+        Html.writeSectionEnd();
+    }
 
-    float avgHumidity = HumidityBaseline.getAverage() / 10;
-    Html.writeSectionStart("Humidity baseline");
+    Html.writeSectionStart("Statistics per day");
     Html.writeTableStart();
-    Html.writeRow("Minimum", "%0.1f %%", float(HumidityBaseline.getMinimum()) / 10);
-    Html.writeRow("Maximum", "%0.1f %%", float(HumidityBaseline.getMaximum()) / 10);
-    Html.writeRow("Slope", "%0.2f %%/min", HumidityBaseline.getSlope() * IAQ_SAMPLES_PER_MINUTE / 10);
-    Html.writeRow("Average", "%0.1f %%", avgHumidity);
-    Html.writeRow("Delta", "%0.1f %%", IAQData.humidity - avgHumidity);
-    Html.writeTableEnd();
-    Html.writeSectionEnd();
-
-    Html.writeSectionStart("Fan control");
-    Html.writeTableStart();
-    Html.writeRow("Level", "%d %%", FanControl.getLevel());
-    Html.writeRow("Voltage", "%0.1f V", FanControl.getVoltage());
-    if (FanControl.keepLevelUntil() != 0)
-        Html.writeRow("Keep until", "%s", formatTime("%T", FanControl.keepLevelUntil()));
+    DayStats::writeHtmlHeader(Html);
+    for (const DayStats& dayStats : DayStatsLog)
+        dayStats.writeHtml(Html);
     Html.writeTableEnd();
     Html.writeSectionEnd();
 
     Html.writeDivEnd();
     Html.writeFooter();
-
-    WebServer.send(200, ContentTypeHtml, HttpResponse.c_str());
 }
 
 
@@ -545,16 +590,7 @@ void handleSerialRequest()
     cmd.trim();
     Serial.println(cmd);
 
-    if (cmd.startsWith("testH="))
-    {
-        String humidity = cmd.substring(6);
-        TRACE("Humidity: '%s'\n", humidity.c_str());
-        IAQData.humidity = humidity.toFloat();
-        IAQData.temperature = 20.11;
-        IAQData.pressure = 101311;
-        updateIAQSensorValues();
-    }
-    else if (cmd.startsWith("testFTP"))
+    if (cmd.startsWith("testFTP"))
     {
         // Force async FTP
         syncFTPTime = currentTime;
@@ -580,12 +616,6 @@ void setup()
     TimeServer.begin(PersistentData.ntpServer);
     Html.setTitlePrefix(PersistentData.hostName);
     
-    FanControl.maxLevel = PersistentData.maxLevel;
-    FanControl.maxLevelDuration = PersistentData.maxLevelDuration;
-    FanControl.humidityThreshold = PersistentData.humidityThreshold;
-    if (!FanControl.begin(PersistentData.dacScale, PersistentData.adcScale))
-        WiFiSM.logEvent("Fan control initialization failed");
-
     Nav.menuItems =
     {
         MenuItem
@@ -617,11 +647,10 @@ void setup()
         },
         MenuItem
         {
-            .icon = Files[ToolIcon],
-            .label = "Calibrate",
-            .urlPath ="calibrate",
-            .handler = handleHttpCalibrateFormRequest,
-            .postHandler = handleHttpCalibrateFormPost
+            .icon = Files[SettingsIcon],
+            .label = "Register Device",
+            .urlPath = "register",
+            .handler= handleHttpDeviceRegistrationRequest
         },
         MenuItem
         {
@@ -633,14 +662,30 @@ void setup()
         },
     };
     Nav.registerHttpHandlers(WebServer);
-
-    WebServer.on("/level", handleHttpLevelRequest);
+    WebServer.on("/json", handleHttpFanSettingsJsonRequest);
 
     WiFiSM.registerStaticFiles(Files, _LastFile);
     WiFiSM.on(WiFiInitState::TimeServerSynced, onTimeServerSynced);
     WiFiSM.on(WiFiInitState::Initialized, onWiFiInitialized);
     WiFiSM.scanAccessPoints();
     WiFiSM.begin(PersistentData.wifiSSID, PersistentData.wifiKey, PersistentData.hostName);
+
+    if (SPI.begin(SPI_SCK_PIN, SPI_MISO_PIN, SPI_MOSI_PIN))
+    {
+        if (ZehnderDev.begin(ZehnderDeviceType::RemoteControl, 1))
+        {
+            if (PersistentData.networkId != 0)
+            {
+                ZehnderDev.setNetwork(PersistentData.networkId);
+                WiFiSM.logEvent("Zehnder initialized. Network ID: %08X", ZehnderDev.getNetworkId());
+            }
+            NRF905Radio.setModePowerDown();
+        }
+        else
+            WiFiSM.logEvent("Zehnder: %s", ZehnderDev.getLastError().c_str());
+    }
+    else
+        WiFiSM.logEvent("Unable to initialize SPI");
 
     Tracer::traceFreeHeap();
 
@@ -654,6 +699,8 @@ void loop()
     currentTime = WiFiSM.getCurrentTime();
 
     WiFiSM.run();
+
+    NRF905Radio.loop();
 
     if (Serial.available())
         handleSerialRequest();

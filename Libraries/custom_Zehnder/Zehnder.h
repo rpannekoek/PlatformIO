@@ -49,7 +49,20 @@ struct __attribute__((packed)) FanSettings
     uint8_t percentage;
     uint8_t timer;
 
-    float getPowerEstimate()
+    const char* getSpeedPresetName() const
+    {
+        switch (speedPreset)
+        {
+            case FanSpeedPreset::Auto: return "Auto";
+            case FanSpeedPreset::Low: return "Low";
+            case FanSpeedPreset::Medium: return "Medium";
+            case FanSpeedPreset::High: return "High";
+            case FanSpeedPreset::Max: return "Max";
+            default: return "Unknown";
+        }
+    }
+
+    float getPowerEstimate() const
     {
         return 1.44 + 77.1 * pow((float)percentage / 100.0, 2.57);
     }
@@ -104,7 +117,7 @@ class ZehnderDevice
         String getLastError() { return _lastError; }
 
         bool begin(ZehnderDeviceType type, uint8_t id);
-        bool setNetwork(uint32_t networkId, uint8_t fanId);
+        bool setNetwork(uint32_t networkId, uint8_t fanId = 0);
         bool discoverNetwork();
         bool registerDevice();
         bool getFanSettings();
