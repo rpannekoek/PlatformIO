@@ -259,6 +259,7 @@ bool ZehnderDevice::receiveFrame(ZehnderFrame& frame, ZehnderFrameType expectedT
         std::memcpy(&frame, packet.data(), sizeof(frame));
     });
 
+    _nRF905.receivedPackets.clear();
     _nRF905.setModeReceive();
 
     bool expectedFrameReceived = false;
@@ -285,12 +286,13 @@ bool ZehnderDevice::receiveFrame(ZehnderFrame& frame, ZehnderFrameType expectedT
     _nRF905.setModeIdle();
     _nRF905.onPacketReceived(nullptr);
 
-    TRACE("Received %u packets at address %08X\n", _nRF905.receivedPackets.size(), _nRF905.getRxAddress());
-    for (const nRF905Packet& packet : _nRF905.receivedPackets)
+    Print* traceOutputPtr = Tracer::getTraceOutput();
+    if (traceOutputPtr)
     {
-        Tracer::hexDump(packet.data(), packet.size());
+        traceOutputPtr->printf("Received %u packets at address %08X\n", _nRF905.receivedPackets.size(), _nRF905.getRxAddress());
+        for (const nRF905Packet& packet : _nRF905.receivedPackets)
+            packet.writeHexDump(*traceOutputPtr);
     }
-    _nRF905.receivedPackets.clear();
 
     if (!expectedFrameReceived) return false;
 

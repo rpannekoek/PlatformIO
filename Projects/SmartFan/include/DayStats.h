@@ -20,7 +20,7 @@ struct DayStats
     {
         html.writeRowStart();
         html.writeCell(formatTime("%A", dayStartTime));
-        html.writeCell(formatTimeSpan(powerAboveThresholdDuration));
+        html.writeCell(formatTimeSpan(powerAboveThresholdDuration, true, false));
         html.writeCell("%0.1f W", maxPower);
         html.writeCell("%0.1f Wh", energy);
         html.writeRowEnd();

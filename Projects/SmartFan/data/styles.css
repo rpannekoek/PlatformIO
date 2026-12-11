@@ -102,6 +102,11 @@ td a:hover
     touch-action: manipulation;
 }
 
+.button + .button
+{
+    margin-left: 0.5em;
+}
+
 .button:hover
 {
     background-color: #e4e9ee;

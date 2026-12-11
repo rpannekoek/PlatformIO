@@ -8,20 +8,23 @@ const char* formatTime(const char* format, time_t time)
     return result;
 }
 
-const char* formatTimeSpan(uint32_t seconds, bool includeHours)
+const char* formatTimeSpan(uint32_t seconds, bool includeHours, bool includeSeconds)
 {
     static char result[16];
     if (includeHours)
     {
-        snprintf(
-            result,
-            sizeof(result),
-            "%02lu:%02lu:%02lu",
-            seconds / 3600,
-            (seconds / 60) % 60,
-            seconds % 60);
+        if (includeSeconds)
+            snprintf(
+                result,
+                sizeof(result),
+                "%02lu:%02lu:%02lu",
+                seconds / 3600,
+                (seconds / 60) % 60,
+                seconds % 60);
+        else
+            snprintf(result, sizeof(result), "%02lu:%02lu", seconds / 3600, (seconds / 60) % 60);
     }
-    else
+    else if (includeSeconds)
     {
         snprintf(
             result,
@@ -30,6 +33,9 @@ const char* formatTimeSpan(uint32_t seconds, bool includeHours)
             seconds / 60,
             seconds % 60);
     }
+    else
+        snprintf(result, sizeof(result), "%lu", seconds / 60);
+
     return result;
 }
 

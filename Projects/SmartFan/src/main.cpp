@@ -149,8 +149,13 @@ void updateFanLog()
     {
         lastFanLogEntryPtr = FanLog.add(NewFanLogEntry);
         fanLogEntriesToSync = std::min(fanLogEntriesToSync + 1, FAN_LOG_SIZE);
-        if ((fanLogEntriesToSync == PersistentData.ftpSyncEntries) && PersistentData.isFTPEnabled())
-            syncFTPTime = currentTime;
+        if (PersistentData.isFTPEnabled())
+        {
+            if (fanLogEntriesToSync == 1)
+                syncFTPTime = currentTime + FTP_FORCE_SYNC_INTERVAL;
+            else if (fanLogEntriesToSync == PersistentData.ftpSyncEntries)
+                syncFTPTime = currentTime;
+        }
     }
 }
 
@@ -263,6 +268,23 @@ void handleHttpEventLogRequest()
 }
 
 
+void handleHttpDebugRequest()
+{
+    Tracer tracer("handleHttpDebugRequest");
+    ChunkedResponse response(HttpResponse, WebServer, ContentTypeHtml);
+
+    Html.writeHeader("Debug", Nav);
+
+    Html.writeParagraph("%d packets received", NRF905Radio.receivedPackets.size());
+    Html.writePreStart();
+    for (const nRF905Packet& packet : NRF905Radio.receivedPackets)
+        packet.writeHexDump(HttpResponse);
+    Html.writePreEnd();
+
+    Html.writeFooter();
+}
+
+
 void handleHttpFanLogRequest()
 {
     Tracer tracer("handleHttpFanLogRequest");
@@ -327,15 +349,15 @@ int handleSpeedChangeRequest(String& errorMessage)
     if (WebServer.args() == 0) return HTTP_OK;
 
     int percentageCount = 0;
-    int speedPresetCount = 0;
+    int presetCount = 0;
     int timerCount = 0;
     for (int i = 0; i < WebServer.args(); i++)
     {
         String argumentName = WebServer.argName(i);
         if (argumentName == "percentage")
             percentageCount++;
-        else if (argumentName == "speedPreset")
-            speedPresetCount++;
+        else if (argumentName == "preset")
+            presetCount++;
         else if (argumentName == "timer")
             timerCount++;
         else
@@ -345,27 +367,27 @@ int handleSpeedChangeRequest(String& errorMessage)
         }
     }
 
-    if (percentageCount > 1 || speedPresetCount > 1 || timerCount > 1)
+    if (percentageCount > 1 || presetCount > 1 || timerCount > 1)
     {
         errorMessage = "Duplicate query parameter";
         return HTTP_BAD_REQUEST;
     }
 
-    if ((!percentageCount && !speedPresetCount)
-        || (timerCount && !speedPresetCount)
-        || (percentageCount && speedPresetCount))
+    if ((!percentageCount && !presetCount)
+        || (timerCount && !presetCount)
+        || (percentageCount && presetCount))
     {
-        errorMessage = "Specify percentage, speedPreset, or speedPreset with timer";
+        errorMessage = "Specify percentage, preset, or preset with timer";
         return HTTP_BAD_REQUEST;
     }
 
     bool success;
-    if (speedPresetCount > 0)
+    if (presetCount > 0)
     {
-        FanSpeedPreset speedPreset;
-        if (!parseFanSpeedPreset(WebServer.arg("speedPreset"), speedPreset))
+        FanSpeedPreset preset;
+        if (!parseFanSpeedPreset(WebServer.arg("preset"), preset))
         {
-            errorMessage = "speedPreset must be Low, Medium, High, or Max";
+            errorMessage = "preset must be Low, Medium, High, or Max";
             return HTTP_BAD_REQUEST;
         }
 
@@ -377,10 +399,10 @@ int handleSpeedChangeRequest(String& errorMessage)
                 errorMessage = "timer must be an integer from 0 to 255";
                 return HTTP_BAD_REQUEST;
             }
-            success = ZehnderDev.setFanSpeed(speedPreset, timer);
+            success = ZehnderDev.setFanSpeed(preset, timer);
         }
         else
-            success = ZehnderDev.setFanSpeed(speedPreset);
+            success = ZehnderDev.setFanSpeed(preset);
     }
     else
     {
@@ -422,7 +444,7 @@ void handleHttpFanSettingsJsonRequest()
     {
         const FanSettings& fanSettings = ZehnderDev.fanSettings;
         document["percentage"] = fanSettings.percentage;
-        document["speedPreset"] = fanSettings.getSpeedPresetName();
+        document["preset"] = fanSettings.getSpeedPresetName();
         document["timer"] = fanSettings.timer;
     }
 
@@ -431,48 +453,28 @@ void handleHttpFanSettingsJsonRequest()
     WebServer.send(statusCode, ContentTypeJson, json);
 }
 
-
-void handleHttpDeviceRegistrationRequest()
+void handleDiscovery()
 {
-    Tracer tracer("handleHttpDeviceRegistrationRequest");
-    ChunkedResponse response(HttpResponse, WebServer, ContentTypeHtml);
+    Tracer tracer("handleDiscovery");
 
-    Html.writeHeader("Device Registration", Nav);
-
-    if (PersistentData.networkId != 0)
-        Html.writeParagraph("This device is already registered with Network ID: %08X.", PersistentData.networkId);
-
-    if (WiFiSM.shouldPerformAction("discover"))
-    {
-        if (ZehnderDev.discoverNetwork())
-        {
-            Html.writeParagraph(
-                "Discovered Network ID: %08X. Fan ID: %d",
-                ZehnderDev.getNetworkId(),
-                ZehnderDev.getFanId());
-
-            PersistentData.networkId = ZehnderDev.getNetworkId();
-            PersistentData.writeToEEPROM();
-
-            if (ZehnderDev.registerDevice())
-                Html.writeParagraph("Device registered successfully.");
-            else
-                Html.writeParagraph("Registration failed: %s", ZehnderDev.getLastError().c_str());
-        }
-        else
-            Html.writeParagraph("Discovery failed: %s", ZehnderDev.getLastError().c_str());
-    }
-    else
+    if (ZehnderDev.discoverNetwork())
     {
         Html.writeParagraph(
-            "To prepare the fan for discovery, unplug it for a few seconds, then plug it back in. "
-            "Wait for it to start up, then select the button below to begin discovery.");
-        Html.writeActionLink("discover", "Fan is ready", currentTime, ButtonClass);
+            "Discovered Network ID: %08X. Fan ID: %d",
+            ZehnderDev.getNetworkId(),
+            ZehnderDev.getFanId());
+
+        PersistentData.networkId = ZehnderDev.getNetworkId();
+        PersistentData.writeToEEPROM();
+
+        if (ZehnderDev.registerDevice())
+            Html.writeParagraph("Device registered successfully.");
+        else
+            Html.writeParagraph("Registration failed: %s", ZehnderDev.getLastError().c_str());
     }
-
-    Html.writeFooter();
+    else
+        Html.writeParagraph("Discovery failed: %s", ZehnderDev.getLastError().c_str());
 }
-
 
 void handleHttpConfigFormRequest()
 {
@@ -485,6 +487,19 @@ void handleHttpConfigFormRequest()
     PersistentData.writeHtmlForm(Html);
     Html.writeSubmitButton("Save");
     Html.writeFormEnd();
+
+    if (PersistentData.networkId == 0)
+    {
+        if (WiFiSM.shouldPerformAction("discover"))
+            handleDiscovery();
+        else
+        {
+            Html.writeParagraph(
+                "To prepare the fan for discovery, unplug it for a few seconds, then plug it back in. "
+                "Wait for it to start up, then select the button below to begin discovery.");
+            Html.writeActionLink("discover", "Fan is ready", currentTime, ButtonClass);
+        }
+    }
 
     if (WiFiSM.shouldPerformAction("reset"))
     {
@@ -559,9 +574,9 @@ void handleHttpRootRequest()
         }
         FanSettings& fanSettings = ZehnderDev.fanSettings;
         Html.writeTableStart();
-        Html.writeRow("Percentage", "%u%%", fanSettings.percentage);
-        Html.writeRow("Speed preset", "%s", fanSettings.getSpeedPresetName());
-        Html.writeRow("Timer", "%u min", fanSettings.timer);
+        Html.writeRow("Speed", "%u%%", fanSettings.percentage);
+        Html.writeRow("Preset", "%s", fanSettings.getSpeedPresetName());
+        Html.writeRow("Timer", "%s", fanSettings.formatTimer());
         Html.writeRow("Power", "%0.1f W", fanSettings.getPowerEstimate());
         Html.writeTableEnd();
         if (fanSettings.speedPreset != FanSpeedPreset::Auto)
@@ -647,10 +662,10 @@ void setup()
         },
         MenuItem
         {
-            .icon = Files[SettingsIcon],
-            .label = "Register Device",
-            .urlPath = "register",
-            .handler= handleHttpDeviceRegistrationRequest
+            .icon = Files[ToolIcon],
+            .label = "Debug",
+            .urlPath = "debug",
+            .handler = handleHttpDebugRequest
         },
         MenuItem
         {

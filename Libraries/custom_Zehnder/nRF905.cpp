@@ -6,6 +6,15 @@ nRF905* nRF905::_instancePtr = nullptr;
 int8_t nRF905::_txPower[] = { -10, -2, 6, 10 };
 float nRF905::_clkOutFreqMHz[] = { 4.0, 2.0, 1.0, 0.5 };
 
+
+void nRF905Packet::writeHexDump(Print& output) const
+{
+    for (uint8_t byte : *this)
+        output.printf("%02X ", byte);
+    output.println();
+}
+
+
 nRF905::nRF905(
 	LED& led,
 	SPIClass& spi,

@@ -24,6 +24,7 @@ constexpr int MAX_EVENT_LOG_SIZE = 50;
 
 constexpr int FTP_RETRY_INTERVAL = 15 * SECONDS_PER_MINUTE;
 constexpr int FTP_TIMEOUT_MS = 5000;
+constexpr int FTP_FORCE_SYNC_INTERVAL = SECONDS_PER_HOUR;
 
 const char* ContentTypeHtml = "text/html;charset=UTF-8";
 const char* ContentTypeText = "text/plain";

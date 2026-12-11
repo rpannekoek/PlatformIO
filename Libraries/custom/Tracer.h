@@ -15,6 +15,7 @@ class Tracer
     ~Tracer();
 
     static void traceTo(Print& dest);
+    static Print* getTraceOutput() { return _traceToPtr; }
     static void trace(const String& format, ...);
     static void traceFreeHeap();
     static void hexDump(const uint8_t* data, size_t length);

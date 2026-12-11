@@ -2,6 +2,7 @@
 
 #include <functional>
 #include <vector>
+#include <Print.h>
 #include <SPI.h>
 #include <LED.h>
 
@@ -77,7 +78,13 @@ typedef union
 	};
 } nRF905AddressBuffer;
 
-using nRF905Packet = std::vector<uint8_t>;
+class nRF905Packet : public std::vector<uint8_t>
+{
+    public:
+        using std::vector<uint8_t>::vector;
+
+        void writeHexDump(Print& output) const;
+};
 
 enum struct nRF905Mode : uint8_t
 {

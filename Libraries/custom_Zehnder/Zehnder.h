@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <LED.h>
+#include <TimeUtils.h>
 #include <nrf905.h>
 
 const uint32_t ZEHNDER_DISCOVERY_ADDRESS = 0xA55A5AA5;
@@ -60,6 +61,14 @@ struct __attribute__((packed)) FanSettings
             case FanSpeedPreset::Max: return "Max";
             default: return "Unknown";
         }
+    }
+
+    const char* formatTimer() const
+    {
+        return formatTimeSpan(
+            static_cast<uint32_t>(timer) * SECONDS_PER_MINUTE,
+            true,
+            false);
     }
 
     float getPowerEstimate() const
